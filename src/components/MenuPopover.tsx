@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Download, Eye, Grid3X3, Trash2, Upload } from 'lucide-react';
+import { Download, Grid3X3, Trash2, Upload } from 'lucide-react';
 import { PRESETS } from '../bondgraph/presets';
 
 interface MenuPopoverProps {
@@ -7,10 +7,8 @@ interface MenuPopoverProps {
   onClose: () => void;
   activePresetId: string | null;
   snapToGrid: boolean;
-  showValues: boolean;
   onLoadPreset: (presetId: string) => void;
   onToggleSnap: () => void;
-  onToggleShowValues: () => void;
   onExportSvg: () => void;
   onExportJson: () => void;
   onImportJson: (file: File) => void;
@@ -22,10 +20,8 @@ export function MenuPopover({
   onClose,
   activePresetId,
   snapToGrid,
-  showValues,
   onLoadPreset,
   onToggleSnap,
-  onToggleShowValues,
   onExportSvg,
   onExportJson,
   onImportJson,
@@ -110,21 +106,6 @@ export function MenuPopover({
         </span>
         <span className={`text-[11px] font-mono ${snapToGrid ? 'text-[#2563EB]' : 'text-[#5B5B64]'}`}>
           {snapToGrid ? 'Oui' : 'Non'}
-        </span>
-      </button>
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={showValues}
-        onClick={onToggleShowValues}
-        className="w-full px-2.5 py-2 rounded-lg text-[13px] flex items-center justify-between hover:bg-[#F4F3EF] transition-colors cursor-pointer"
-      >
-        <span className="flex items-center gap-2 text-[#1A1A1E]">
-          <Eye className="w-4 h-4 text-[#5B5B64]" />
-          Valeurs numériques
-        </span>
-        <span className={`text-[11px] font-mono ${showValues ? 'text-[#2563EB]' : 'text-[#5B5B64]'}`}>
-          {showValues ? 'Oui' : 'Non'}
         </span>
       </button>
 

@@ -623,8 +623,8 @@ export default function App() {
           >
             <MenuIcon />
           </button>
-          <span className="pr-2.5 text-[15px] font-semibold tracking-tight text-[#1A1A1E] whitespace-nowrap shrink-0 select-none">
-            Fluxo
+          <span className="pr-2 sm:pr-2.5 text-[13.5px] sm:text-[15px] font-semibold tracking-tight text-[#1A1A1E] whitespace-nowrap shrink-0 select-none">
+            James Bondgraph
           </span>
         </div>
       </div>
@@ -658,7 +658,7 @@ export default function App() {
               setViewMode('bondgraph');
               setSelectedBondId(null);
             }}
-            className={`h-9 px-2.5 md:px-3 rounded-lg text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`h-9 px-2 sm:px-3 rounded-lg text-[12.5px] sm:text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               viewMode === 'bondgraph'
                 ? 'bg-[#1A1A1E] text-white'
                 : 'text-[#5B5B64] hover:text-[#1A1A1E] hover:bg-[#F4F3EF]'
@@ -674,7 +674,7 @@ export default function App() {
               setSelectedBondId(null);
               setPendingBondFromId(null);
             }}
-            className={`h-9 px-2.5 md:px-3 rounded-lg text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`h-9 px-2 sm:px-3 rounded-lg text-[12.5px] sm:text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               viewMode === 'schematic'
                 ? 'bg-[#1A1A1E] text-white'
                 : 'text-[#5B5B64] hover:text-[#1A1A1E] hover:bg-[#F4F3EF]'
@@ -780,10 +780,8 @@ export default function App() {
         onClose={() => setMenuOpen(false)}
         activePresetId={activePresetId}
         snapToGrid={snapToGrid}
-        showValues={showValues}
         onLoadPreset={handleLoadPreset}
         onToggleSnap={() => setSnapToGrid((v) => !v)}
-        onToggleShowValues={() => setShowValues((v) => !v)}
         onExportSvg={handleExportSvg}
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}

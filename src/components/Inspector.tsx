@@ -42,7 +42,6 @@ export function Inspector({
 
   if (selectedNode) {
     const meta = ELEMENT_META[selectedNode.type];
-    const storCaus = causality.storage[selectedNode.id];
     const isJunction = selectedNode.type === '0' || selectedNode.type === '1';
     const natureOptions = ELEMENT_NATURE_OPTIONS[selectedNode.type];
     const currentDomain = resolveNodeDomain(selectedNode);
@@ -73,7 +72,7 @@ export function Inspector({
           {natureOptions && (
             <div className="flex flex-col gap-1.5">
               <span className="text-[11px] font-medium text-[#5B5B64]">Nature</span>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex flex-col gap-1.5">
                 {natureOptions.map((opt) => {
                   const checked = currentDomain === opt.domain;
                   const otherOpt = natureOptions.find((o) => o.domain !== opt.domain);
@@ -96,7 +95,7 @@ export function Inspector({
                           unit: opt.defaultUnit,
                         });
                       }}
-                      className={`h-8 px-2 rounded-lg border text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`h-8 px-2.5 rounded-lg border text-[12px] font-medium flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
                         checked
                           ? 'bg-[#2563EB]/10 border-[#2563EB]/40 text-[#1D4ED8]'
                           : 'bg-[#FBFBF9] border-[#18181B]/12 text-[#5B5B64] hover:text-[#1A1A1E] hover:bg-[#F4F3EF]'
@@ -111,7 +110,7 @@ export function Inspector({
                       >
                         {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                       </span>
-                      <span className="truncate">{opt.label}</span>
+                      <span>{opt.label}</span>
                     </button>
                   );
                 })}
@@ -120,55 +119,23 @@ export function Inspector({
           )}
 
           {!isJunction && (
-            <div className="grid grid-cols-2 md:grid-cols-1 gap-2">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-[#5B5B64]">
-                  Symbole ({selectedNode.type} : …)
-                </span>
-                <input
-                  type="text"
-                  value={selectedNode.label}
-                  maxLength={10}
-                  placeholder={meta.defaultLabel}
-                  onChange={(e) => onUpdateNode(selectedNode.id, { label: e.target.value })}
-                  className="h-8 px-2.5 rounded-lg bg-[#F4F3EF]/80 border border-[#18181B]/10 text-[13px] font-mono text-[#1A1A1E] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/40 focus:border-[#2563EB]"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-[#5B5B64]">
-                  {meta.paramName}
-                  {selectedNode.unit ? ` (${selectedNode.unit})` : ''}
-                </span>
-                <input
-                  type="number"
-                  step="any"
-                  value={Number.isFinite(selectedNode.value) ? selectedNode.value : ''}
-                  onChange={(e) => {
-                    const v = parseFloat(e.target.value);
-                    onUpdateNode(selectedNode.id, { value: Number.isFinite(v) ? v : 0 });
-                  }}
-                  className="h-8 px-2.5 rounded-lg bg-[#F4F3EF]/80 border border-[#18181B]/10 text-[13px] font-mono tabular-nums text-[#1A1A1E] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/40 focus:border-[#2563EB]"
-                />
-              </label>
-            </div>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-medium text-[#5B5B64]">
+                Symbole ({selectedNode.type} : …)
+              </span>
+              <input
+                type="text"
+                value={selectedNode.label}
+                maxLength={10}
+                placeholder={meta.defaultLabel}
+                onChange={(e) => onUpdateNode(selectedNode.id, { label: e.target.value })}
+                className="h-8 px-2.5 rounded-lg bg-[#F4F3EF]/80 border border-[#18181B]/10 text-[13px] font-mono text-[#1A1A1E] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/40 focus:border-[#2563EB]"
+              />
+            </label>
           )}
 
           {isJunction && (
             <p className="text-[12px] text-[#5B5B64] leading-snug">{meta.shortDesc}</p>
-          )}
-
-          {meta.isStorage && storCaus && storCaus !== 'unassigned' && (
-            <div className="text-[11.5px] text-[#5B5B64] flex items-center justify-between">
-              <span>Causalité</span>
-              <span
-                className={`font-medium ${
-                  storCaus === 'integral' ? 'text-[#15803D]' : 'text-[#B45309]'
-                }`}
-              >
-                {storCaus === 'integral' ? 'Intégrale' : 'Dérivée'}
-              </span>
-            </div>
           )}
 
           {viewMode === 'bondgraph' && (

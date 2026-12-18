@@ -998,9 +998,11 @@ function CoupledTwoPortSchematic({
     const src = leftStage.sources[0];
     const rLeft = leftStage.resistors[0];
     const iLeft = leftStage.inertias[0];
+    const cLeft = leftStage.capacitors[0];
     const jRight = rightStage.inertias[0];
     const bRight = rightStage.resistors[0];
     const cRight = rightStage.capacitors[0];
+    const hasLeftBottomExtras = Boolean(cLeft);
 
     return (
       <g>
@@ -1039,6 +1041,32 @@ function CoupledTwoPortSchematic({
             onClick={() => onSelectNode(iLeft.id)}
           />
         )}
+        {cLeft && (
+          resolveNodeDomain(cLeft) === 'mechanical' ? (
+            <g>
+              <rect x={-202} y={66} width={94} height={28} fill={BG} />
+              <MechSpring
+                x1={-202}
+                x2={-108}
+                y={80}
+                label={fmtLabel(cLeft, 'mechanical', showValues).primary}
+                value={fmtLabel(cLeft, 'mechanical', showValues).value}
+                selected={selectedNodeId === cLeft.id}
+                onClick={() => onSelectNode(cLeft.id)}
+              />
+            </g>
+          ) : (
+            <ElecCapacitor
+              x={-155}
+              y={80}
+              orient="h"
+              label={fmtLabel(cLeft, 'electrical', showValues).primary}
+              value={fmtLabel(cLeft, 'electrical', showValues).value}
+              selected={selectedNodeId === cLeft.id}
+              onClick={() => onSelectNode(cLeft.id)}
+            />
+          )
+        )}
 
         {/* Motor symbol (M) */}
         <g
@@ -1058,7 +1086,7 @@ function CoupledTwoPortSchematic({
           <text textAnchor="middle" dominantBaseline="central" fontSize={20} fontWeight={600} fontFamily="Lora, serif" fill={tpSel ? ACCENT : INK}>
             M
           </text>
-          <text y={98} textAnchor="middle" dominantBaseline="central" fontSize={12} fontFamily="IBM Plex Mono, monospace" fill={MUTED}>
+          <text y={hasLeftBottomExtras ? 114 : 98} textAnchor="middle" dominantBaseline="central" fontSize={12} fontFamily="IBM Plex Mono, monospace" fill={MUTED}>
             GY : {tpLbl.primary}
           </text>
         </g>
@@ -1124,19 +1152,55 @@ function CoupledTwoPortSchematic({
           </g>
         )}
 
-        {/* Angular velocity arrow Ω */}
-        <g transform="translate(268, 0)">
-          <path d="M -6 -22 A 14 22 0 1 1 -6 22" fill="none" stroke={MUTED} strokeWidth={1.6} />
-          <polygon points="-8,18 -4,26 -11,25" fill={MUTED} />
-          <text x={18} y={0} textAnchor="start" dominantBaseline="central" fontSize={12.5} fontStyle="italic" fontFamily="Lora, serif" fill={MUTED}>
-            ω
-          </text>
-        </g>
+        {/* Angular velocity arrow Ω (shifted above drum when spring cRight is attached on the right) */}
+        {!cRight ? (
+          <g transform="translate(268, 0)">
+            <path d="M -6 -22 A 14 22 0 1 1 -6 22" fill="none" stroke={MUTED} strokeWidth={1.6} />
+            <polygon points="-8,18 -4,26 -11,25" fill={MUTED} />
+            <text x={18} y={0} textAnchor="start" dominantBaseline="central" fontSize={12.5} fontStyle="italic" fontFamily="Lora, serif" fill={MUTED}>
+              ω
+            </text>
+          </g>
+        ) : (
+          <g transform={`translate(${jRight ? 215 : 140}, -72)`}>
+            <path d="M -18 8 A 20 12 0 0 1 18 8" fill="none" stroke={MUTED} strokeWidth={1.5} />
+            <polygon points="15,4 20,10 12,10" fill={MUTED} />
+            <text x={0} y={-10} textAnchor="middle" dominantBaseline="central" fontSize={12.5} fontStyle="italic" fontFamily="Lora, serif" fill={MUTED}>
+              ω
+            </text>
+          </g>
+        )}
 
+        {/* Real spring (or capacitor) attached to the MCC output shaft */}
         {cRight && (
-          <text x={160} y={-68} textAnchor="middle" fontSize={12} fontFamily="IBM Plex Mono, monospace" fill={MUTED}>
-            + {fmtLabel(cRight, domain, false).primary}
-          </text>
+          resolveNodeDomain(cRight) === 'electrical' ? (
+            <g>
+              <line x1={jRight ? 241 : 200} y1={0} x2={342} y2={0} stroke={INK} strokeWidth={2} />
+              <ElecCapacitor
+                x={jRight ? 292 : 270}
+                y={0}
+                orient="h"
+                label={fmtLabel(cRight, 'electrical', showValues).primary}
+                value={fmtLabel(cRight, 'electrical', showValues).value}
+                selected={selectedNodeId === cRight.id}
+                onClick={() => onSelectNode(cRight.id)}
+              />
+              <MechWall x={342} y={0} height={68} />
+            </g>
+          ) : (
+            <g>
+              <MechSpring
+                x1={jRight ? 241 : 200}
+                x2={346}
+                y={0}
+                label={fmtLabel(cRight, 'mechanical', showValues).primary}
+                value={fmtLabel(cRight, 'mechanical', showValues).value}
+                selected={selectedNodeId === cRight.id}
+                onClick={() => onSelectNode(cRight.id)}
+              />
+              <MechWall x={346} y={0} height={68} />
+            </g>
+          )
         )}
       </g>
     );
@@ -1487,7 +1551,11 @@ export function SchematicView({
       ) : (
         <svg
           ref={svgRef}
-          viewBox="-420 -210 840 420"
+          viewBox={
+            analysis.looseNodes.length > 0
+              ? '-420 -205 840 465'
+              : '-420 -205 840 410'
+          }
           className="relative z-10 w-full h-full max-w-[1060px] max-h-[640px] px-4 md:px-10 select-none"
           role="img"
           aria-label={ariaLabel}
@@ -1544,6 +1612,69 @@ export function SchematicView({
               showValues={showValues}
               onSelectNode={onSelectNode}
             />
+          )}
+
+          {/* Éléments non reliés ajoutés par l’utilisateur : toujours visibles immédiatement */}
+          {analysis.kind !== 'general' && analysis.looseNodes.length > 0 && (
+            <g transform="translate(0, 178)">
+              <text
+                x={0}
+                y={-36}
+                textAnchor="middle"
+                fontSize={10.5}
+                fontFamily="IBM Plex Mono, monospace"
+                fill={MUTED}
+                opacity={0.75}
+              >
+                Non reliés
+              </text>
+              {analysis.looseNodes.map((n, i) => {
+                const gap = 128;
+                const x = (i - (analysis.looseNodes.length - 1) / 2) * gap;
+                const nodeDom = resolveNodeDomain(n);
+                const lbl = fmtLabel(n, nodeDom, showValues);
+                const sel = selectedNodeId === n.id;
+                const onClick = () => onSelectNode(n.id);
+                if (n.type === 'C') {
+                  return nodeDom === 'electrical' ? (
+                    <ElecCapacitor key={n.id} x={x} y={0} orient="h" label={lbl.primary} selected={sel} onClick={onClick} />
+                  ) : (
+                    <MechSpring key={n.id} x1={x - 42} x2={x + 42} y={0} label={lbl.primary} selected={sel} onClick={onClick} />
+                  );
+                }
+                if (n.type === 'R') {
+                  return nodeDom === 'electrical' ? (
+                    <ElecResistor key={n.id} x={x} y={0} orient="h" label={lbl.primary} selected={sel} onClick={onClick} />
+                  ) : (
+                    <MechDamper key={n.id} x1={x - 42} x2={x + 42} y={0} label={lbl.primary} selected={sel} onClick={onClick} />
+                  );
+                }
+                if (n.type === 'I') {
+                  return nodeDom === 'electrical' ? (
+                    <ElecInductor key={n.id} x={x} y={0} orient="h" label={lbl.primary} selected={sel} onClick={onClick} />
+                  ) : (
+                    <MechMass key={n.id} x={x} y={0} w={58} h={42} label={lbl.primary} selected={sel} onClick={onClick} />
+                  );
+                }
+                if (n.type === 'Se' || n.type === 'Sf') {
+                  return nodeDom === 'electrical' ? (
+                    <ElecSource key={n.id} x={x} y={0} kind={n.type} label={lbl.primary} selected={sel} onClick={onClick} />
+                  ) : (
+                    <MechArrow key={n.id} x={x - 36} y={0} kind={n.type} label={lbl.primary} selected={sel} onClick={onClick} />
+                  );
+                }
+                const text = n.type === '0' || n.type === '1' ? n.type : `${n.type} : ${lbl.primary}`;
+                const boxW = Math.max(54, text.length * 8 + 20);
+                return (
+                  <g key={n.id} transform={`translate(${x}, 0)`} className="cursor-pointer" onClick={(e) => { e.stopPropagation(); onClick(); }}>
+                    <rect x={-boxW / 2} y={-18} width={boxW} height={36} rx={8} fill="#FFFFFF" stroke={sel ? ACCENT : INK} strokeWidth={1.6} strokeDasharray="4 3" />
+                    <text textAnchor="middle" dominantBaseline="central" fontSize={13} fontFamily="IBM Plex Mono, monospace" fill={INK}>
+                      {text}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
           )}
         </svg>
       )}
