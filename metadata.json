@@ -1,0 +1,6 @@
+{
+  "name": "Bondline",
+  "description": "Minimal, mobile-friendly bond graph editor with drag-and-drop modeling, automatic causality assignment, and symbolic equation derivation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
