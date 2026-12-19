@@ -50,10 +50,31 @@ function computeBondgraphFallbackBounds(model: BGModel): RectBox {
   };
 }
 
+function collectInlineFontFacesCss(): string {
+  const rules: string[] = [];
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      for (const rule of Array.from(sheet.cssRules)) {
+        if (
+          typeof CSSFontFaceRule !== 'undefined' &&
+          rule instanceof CSSFontFaceRule &&
+          rule.cssText.includes('data:')
+        ) {
+          rules.push(rule.cssText);
+        }
+      }
+    } catch {
+      // Ignore cross-origin sheets if any
+    }
+  }
+  return rules.join('\n');
+}
+
 function cloneSvgForTransparentExport(
   svgEl: SVGSVGElement,
   box: RectBox,
-  pad: number
+  pad: number,
+  embeddedFontCss: string
 ): { dataUrl: string; width: number; height: number } {
   const clone = svgEl.cloneNode(true) as SVGSVGElement;
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
@@ -85,6 +106,14 @@ function cloneSvgForTransparentExport(
       el.removeAttribute('style');
     }
   });
+
+  if (embeddedFontCss) {
+    const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    style.textContent = embeddedFontCss;
+    defs.appendChild(style);
+    clone.insertBefore(defs, clone.firstChild);
+  }
 
   const serializer = new XMLSerializer();
   const svgStr = serializer.serializeToString(clone);
@@ -122,8 +151,9 @@ export async function exportSideBySidePng(
   const bgBox = measureSvgGroupBox(bgSvg, computeBondgraphFallbackBounds(model));
   const schBox = measureSvgGroupBox(schSvg, schFallback);
 
-  const bgExport = cloneSvgForTransparentExport(bgSvg, bgBox, 28);
-  const schExport = cloneSvgForTransparentExport(schSvg, schBox, 28);
+  const embeddedFontCss = collectInlineFontFacesCss();
+  const bgExport = cloneSvgForTransparentExport(bgSvg, bgBox, 28, embeddedFontCss);
+  const schExport = cloneSvgForTransparentExport(schSvg, schBox, 28, embeddedFontCss);
 
   const [bgImg, schImg] = await Promise.all([
     loadSvgImage(bgExport.dataUrl),
