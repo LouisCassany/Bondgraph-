@@ -1,8 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, Redo2, Undo2 } from 'lucide-react';
-import { assignCausality } from './bondgraph/causality';
+import {
+  assignCausality,
+  resolveDefaultBondDirection,
+  toggleCausalityForBond,
+  toggleCausalityForNode,
+} from './bondgraph/causality';
 import { cloneModel, PRESETS } from './bondgraph/presets';
-import { resolveSchematicDomain } from './bondgraph/schematic';
+import {
+  analyzeForSchematic,
+  getDefaultNodeDomain,
+  resolveSchematicDomain,
+} from './bondgraph/schematic';
 import {
   BGModel,
   BGNode,
@@ -17,7 +26,8 @@ import { Canvas, ViewTransform } from './components/Canvas';
 import { FitToScreenIcon, MenuIcon } from './components/Icons';
 import { Inspector } from './components/Inspector';
 import { MenuPopover } from './components/MenuPopover';
-import { SchematicView } from './components/SchematicView';
+import { SchematicLegend } from './components/SchematicLegend';
+import { getSchematicWorldBounds, SchematicView } from './components/SchematicView';
 import { Toolbar } from './components/Toolbar';
 
 const STORAGE_KEY = 'bondline-model-v4';
@@ -89,9 +99,12 @@ export default function App() {
   const [selectedBondId, setSelectedBondId] = useState<string | null>(null);
   const [pendingBondFromId, setPendingBondFromId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [snapToGrid, setSnapToGrid] = useState(initialPrefs.snapToGrid);
   const [showValues, setShowValues] = useState(initialPrefs.showValues);
   const [view, setView] = useState<ViewTransform>({ x: 0, y: 0, scale: 1 });
+  const [schematicView, setSchematicView] = useState<ViewTransform>({ x: 0, y: 0, scale: 1 });
+  const [legendExpanded, setLegendExpanded] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
   const bgSvgRef = useRef<SVGSVGElement | null>(null);
@@ -167,36 +180,154 @@ export default function App() {
     setPendingBondFromId(null);
   }, []);
 
-  const fitViewToModel = useCallback((target: BGModel) => {
-    if (target.nodes.length === 0) {
-      setView({ x: 0, y: 0, scale: 1 });
-      return;
-    }
+  const getSafeInsets = useCallback((opts?: { inspector?: boolean; palette?: boolean }) => {
     const isMobile = window.innerWidth < 768;
-    const availW = isMobile ? window.innerWidth - 48 : window.innerWidth - 140;
-    const availH = isMobile ? window.innerHeight - 190 : window.innerHeight - 180;
-
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const n of target.nodes) {
-      minX = Math.min(minX, n.x - 56);
-      maxX = Math.max(maxX, n.x + 56);
-      minY = Math.min(minY, n.y - 40);
-      maxY = Math.max(maxY, n.y + 40);
+    const inspector = opts?.inspector ?? false;
+    const palette = opts?.palette ?? false;
+    if (isMobile) {
+      return {
+        top: 68,
+        right: 18,
+        bottom: inspector ? 216 : palette ? 136 : 84,
+        left: 18,
+      };
     }
-    const bw = Math.max(maxX - minX, 120);
-    const bh = Math.max(maxY - minY, 120);
-    const scale = Math.max(0.45, Math.min(1.15, Math.min(availW / bw, availH / bh)));
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    setView({
-      scale: Number(scale.toFixed(2)),
-      x: -cx * scale,
-      y: -cy * scale,
-    });
+    return {
+      top: 76,
+      right: 40,
+      bottom: 64,
+      left: inspector ? 286 : 40,
+    };
   }, []);
+
+  const fitViewToModel = useCallback(
+    (target: BGModel, opts?: { inspector?: boolean; palette?: boolean }) => {
+      if (target.nodes.length === 0) {
+        setView({ x: 0, y: 0, scale: 1 });
+        return;
+      }
+      const insets = getSafeInsets(opts);
+      const availW = Math.max(window.innerWidth - insets.left - insets.right, 160);
+      const availH = Math.max(window.innerHeight - insets.top - insets.bottom, 160);
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const n of target.nodes) {
+        minX = Math.min(minX, n.x - 56);
+        maxX = Math.max(maxX, n.x + 56);
+        minY = Math.min(minY, n.y - 40);
+        maxY = Math.max(maxY, n.y + 40);
+      }
+      const bw = Math.max(maxX - minX, 120);
+      const bh = Math.max(maxY - minY, 120);
+      const scale = Math.max(0.42, Math.min(1.15, Math.min(availW / bw, availH / bh)));
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const safeCenterX = (insets.left - insets.right) / 2;
+      const safeCenterY = (insets.top - insets.bottom) / 2;
+      setView({
+        scale: Number(scale.toFixed(2)),
+        x: safeCenterX - cx * scale,
+        y: safeCenterY - cy * scale,
+      });
+    },
+    [getSafeInsets]
+  );
+
+  const ensureModelVisible = useCallback(
+    (target: BGModel, opts?: { inspector?: boolean; palette?: boolean }) => {
+      if (target.nodes.length === 0) return;
+      const insets = getSafeInsets(opts);
+      const halfW = window.innerWidth / 2;
+      const halfH = window.innerHeight / 2;
+      setView((cur) => {
+        let minSX = Infinity;
+        let maxSX = -Infinity;
+        let minSY = Infinity;
+        let maxSY = -Infinity;
+        for (const n of target.nodes) {
+          const sx = halfW + cur.x + n.x * cur.scale;
+          const sy = halfH + cur.y + n.y * cur.scale;
+          minSX = Math.min(minSX, sx - 48 * cur.scale);
+          maxSX = Math.max(maxSX, sx + 48 * cur.scale);
+          minSY = Math.min(minSY, sy - 28 * cur.scale);
+          maxSY = Math.max(maxSY, sy + 28 * cur.scale);
+        }
+        const safeMinX = insets.left;
+        const safeMaxX = window.innerWidth - insets.right;
+        const safeMinY = insets.top;
+        const safeMaxY = window.innerHeight - insets.bottom;
+        const fits =
+          minSX >= safeMinX && maxSX <= safeMaxX && minSY >= safeMinY && maxSY <= safeMaxY;
+        if (fits) return cur;
+
+        const availW = Math.max(safeMaxX - safeMinX, 160);
+        const availH = Math.max(safeMaxY - safeMinY, 160);
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (const n of target.nodes) {
+          minX = Math.min(minX, n.x - 56);
+          maxX = Math.max(maxX, n.x + 56);
+          minY = Math.min(minY, n.y - 40);
+          maxY = Math.max(maxY, n.y + 40);
+        }
+        const bw = Math.max(maxX - minX, 120);
+        const bh = Math.max(maxY - minY, 120);
+        const scale = Math.max(
+          0.42,
+          Math.min(cur.scale, 1.15, Math.min(availW / bw, availH / bh))
+        );
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        const safeCenterX = (insets.left - insets.right) / 2;
+        const safeCenterY = (insets.top - insets.bottom) / 2;
+        return {
+          scale: Number(scale.toFixed(2)),
+          x: safeCenterX - cx * scale,
+          y: safeCenterY - cy * scale,
+        };
+      });
+    },
+    [getSafeInsets]
+  );
+
+  const fitSchematicToView = useCallback(
+    (target: BGModel, opts?: { legend?: boolean }) => {
+      if (target.nodes.length === 0) {
+        setSchematicView({ x: 0, y: 0, scale: 1 });
+        return;
+      }
+      const isMobile = window.innerWidth < 768;
+      const showLegend = opts?.legend ?? legendExpanded;
+      const insets = isMobile
+        ? { top: 68, right: 16, bottom: showLegend ? 316 : 164, left: 16 }
+        : { top: 76, right: showLegend ? 296 : 40, bottom: 72, left: 40 };
+
+      const availW = Math.max(window.innerWidth - insets.left - insets.right, 160);
+      const availH = Math.max(window.innerHeight - insets.top - insets.bottom, 160);
+
+      const dom = resolveSchematicDomain(target);
+      const analysis = analyzeForSchematic(target);
+      const bounds = getSchematicWorldBounds(analysis, dom);
+      const bw = Math.max(bounds.maxX - bounds.minX, 160);
+      const bh = Math.max(bounds.maxY - bounds.minY, 120);
+      const scale = Math.max(0.38, Math.min(1.15, Math.min(availW / bw, availH / bh)));
+      const cx = (bounds.minX + bounds.maxX) / 2;
+      const cy = (bounds.minY + bounds.maxY) / 2;
+      const safeCenterX = (insets.left - insets.right) / 2;
+      const safeCenterY = (insets.top - insets.bottom) / 2;
+      setSchematicView({
+        scale: Number(scale.toFixed(2)),
+        x: safeCenterX - cx * scale,
+        y: safeCenterY - cy * scale,
+      });
+    },
+    [legendExpanded]
+  );
 
   useEffect(() => {
     fitViewToModel(initial.model);
@@ -206,12 +337,19 @@ export default function App() {
       if (isMobile !== wasMobile) {
         wasMobile = isMobile;
         fitViewToModel(modelRef.current);
+        fitSchematicToView(modelRef.current);
       }
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (viewMode === 'schematic') {
+      fitSchematicToView(model, { legend: legendExpanded });
+    }
+  }, [fitSchematicToView, legendExpanded, model, viewMode]);
 
   const handleLoadPreset = useCallback(
     (presetId: string) => {
@@ -225,22 +363,26 @@ export default function App() {
       setPendingBondFromId(null);
       setTool('select');
       fitViewToModel(cloned);
+      fitSchematicToView(cloned);
     },
-    [commitModel, fitViewToModel]
+    [commitModel, fitSchematicToView, fitViewToModel]
   );
 
   const handlePlaceElement = useCallback(
     (type: ElementType, x: number, y: number) => {
       const meta = ELEMENT_META[type];
       const existingCount = model.nodes.filter((n) => n.type === type).length;
+      const natureOpts = ELEMENT_NATURE_OPTIONS[type];
+      const preferredDomain = getDefaultNodeDomain(model);
+      const defaultOpt =
+        natureOpts?.find((o) => o.domain === preferredDomain) ?? natureOpts?.[0];
+      const baseSymbol = defaultOpt?.defaultSymbol ?? meta.defaultLabel;
       const label =
         meta.isJunction
           ? type
           : existingCount === 0
-          ? meta.defaultLabel
-          : `${meta.defaultLabel}${existingCount + 1}`;
-      const natureOpts = ELEMENT_NATURE_OPTIONS[type];
-      const defaultOpt = natureOpts?.[0];
+          ? baseSymbol
+          : `${baseSymbol}${existingCount + 1}`;
       const node: BGNode = {
         id: nextId(type.toLowerCase()),
         type,
@@ -260,19 +402,44 @@ export default function App() {
       setSelectedBondId(null);
       setTool('select');
     },
-    [commitModel, model.nodes]
+    [commitModel, model]
   );
 
   const handleQuickAddElement = useCallback(
     (type: ElementType) => {
-      const jitter = (model.nodes.length % 5) * 24 - 48;
-      const wx = Math.round((-view.x / view.scale + jitter) / 20) * 20;
-      const wy =
-        Math.round((-view.y / view.scale + (model.nodes.length % 2 === 0 ? -20 : 40)) / 20) * 20;
+      let wx = Math.round((-view.x / view.scale) / 20) * 20;
+      let wy = Math.round((-view.y / view.scale) / 20) * 20;
+      if (model.nodes.length > 0) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const n of model.nodes) {
+          minX = Math.min(minX, n.x);
+          maxX = Math.max(maxX, n.x);
+          maxY = Math.max(maxY, n.y);
+        }
+        const looseOffset = (model.nodes.length % 4) * 80;
+        wx = Math.round((minX + looseOffset) / 20) * 20;
+        if (wx > maxX + 40) {
+          wx = Math.round(((minX + maxX) / 2) / 20) * 20;
+        }
+        wy = Math.round((maxY + 100) / 20) * 20;
+      }
       handlePlaceElement(type, wx, wy);
     },
-    [handlePlaceElement, model.nodes.length, view]
+    [handlePlaceElement, model.nodes, view]
   );
+
+  // Keep the bond graph unobstructed inside the remaining visible space whenever add palette or Inspector is open
+  const inspectorOpen = Boolean(selectedNodeId || (viewMode === 'bondgraph' && selectedBondId));
+  useEffect(() => {
+    if (viewMode !== 'bondgraph') return;
+    if (!inspectorOpen && !mobilePaletteOpen) return;
+    ensureModelVisible(modelRef.current, {
+      inspector: inspectorOpen,
+      palette: mobilePaletteOpen,
+    });
+  }, [ensureModelVisible, inspectorOpen, mobilePaletteOpen, model.nodes.length, viewMode]);
 
   const handleMoveNode = useCallback(
     (id: string, x: number, y: number, commit: boolean) => {
@@ -318,11 +485,12 @@ export default function App() {
         return;
       }
       const maxIndex = model.bonds.reduce((m, b) => Math.max(m, b.index), 0);
+      const { from, to } = resolveDefaultBondDirection(model, fromId, toId);
       const bond = {
         id: nextId('b'),
         index: maxIndex + 1,
-        from: fromId,
-        to: toId,
+        from,
+        to,
       };
       commitModel((prev) => ({
         ...prev,
@@ -332,7 +500,7 @@ export default function App() {
       setSelectedBondId(bond.id);
       setSelectedNodeId(null);
     },
-    [commitModel, model.bonds, showToast]
+    [commitModel, model, showToast]
   );
 
   const handleUpdateNode = useCallback(
@@ -404,16 +572,22 @@ export default function App() {
 
   const handleToggleBondCausal = useCallback(
     (bondId: string) => {
-      const currentAssigned = causality.assigned[bondId];
-      const nextEnd = currentAssigned === 'to' ? 'from' : 'to';
-      commitModel((prev) => ({
-        ...prev,
-        bonds: prev.bonds.map((b) =>
-          b.id === bondId ? { ...b, manualCausal: nextEnd } : b
-        ),
-      }));
+      commitModel((prev) => {
+        const nextBonds = toggleCausalityForBond(prev, bondId);
+        return nextBonds ? { ...prev, bonds: nextBonds } : prev;
+      });
     },
-    [commitModel, causality.assigned]
+    [commitModel]
+  );
+
+  const handleToggleNodeCausal = useCallback(
+    (nodeId: string) => {
+      commitModel((prev) => {
+        const nextBonds = toggleCausalityForNode(prev, nodeId);
+        return nextBonds ? { ...prev, bonds: nextBonds } : prev;
+      });
+    },
+    [commitModel]
   );
 
   const handleClear = useCallback(() => {
@@ -449,6 +623,18 @@ export default function App() {
       clone.setAttribute('viewBox', `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
       clone.setAttribute('width', String(Math.ceil(maxX - minX)));
       clone.setAttribute('height', String(Math.ceil(maxY - minY)));
+      const g = clone.querySelector('g');
+      if (g) g.removeAttribute('transform');
+    } else {
+      const bounds = getSchematicWorldBounds(analyzeForSchematic(model), schematicDomain);
+      const pad = 40;
+      const vx = bounds.minX - pad;
+      const vy = bounds.minY - pad;
+      const vw = bounds.maxX - bounds.minX + pad * 2;
+      const vh = bounds.maxY - bounds.minY + pad * 2;
+      clone.setAttribute('viewBox', `${vx} ${vy} ${vw} ${vh}`);
+      clone.setAttribute('width', String(Math.ceil(vw)));
+      clone.setAttribute('height', String(Math.ceil(vh)));
       const g = clone.querySelector('g');
       if (g) g.removeAttribute('transform');
     }
@@ -572,7 +758,9 @@ export default function App() {
     [model.bonds, selectedBondId]
   );
 
-  const zoomPercent = Math.round(view.scale * 100);
+  const activeView = viewMode === 'schematic' ? schematicView : view;
+  const setActiveView = viewMode === 'schematic' ? setSchematicView : setView;
+  const zoomPercent = Math.round(activeView.scale * 100);
   const hasConflict = causality.status === 'conflict';
 
   return (
@@ -603,10 +791,12 @@ export default function App() {
         <SchematicView
           model={model}
           domain={schematicDomain}
+          view={schematicView}
           selectedNodeId={selectedNodeId}
           showValues={showValues}
           snapToGrid={snapToGrid}
           svgRef={schSvgRef}
+          onChangeView={setSchematicView}
           onSelectNode={setSelectedNodeId}
         />
       )}
@@ -623,26 +813,32 @@ export default function App() {
           >
             <MenuIcon />
           </button>
-          <span className="pr-2 sm:pr-2.5 text-[13.5px] sm:text-[15px] font-semibold tracking-tight text-[#1A1A1E] whitespace-nowrap shrink-0 select-none">
-            James Bondgraph
-          </span>
+          <div className="pr-2 sm:pr-2.5 flex items-baseline gap-1.5 whitespace-nowrap shrink-0 select-none">
+            <span className="text-[13.5px] sm:text-[15px] font-semibold tracking-tight text-[#1A1A1E]">
+              Bondgraph
+            </span>
+            <span className="text-[11px] font-mono font-medium text-[#5B5B64]">
+              1.0
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Barre d'outils (uniquement en mode Bond graph) */}
-      {viewMode === 'bondgraph' && (
-        <Toolbar
-          tool={tool}
-          onSelectTool={(t) => {
-            setTool(t);
-            if (t !== 'bond') setPendingBondFromId(null);
-          }}
-          onDragStartElement={handleDragStartElement}
-          onQuickAddElement={handleQuickAddElement}
-          canUndo={history.past.length > 0}
-          onUndo={handleUndo}
-        />
-      )}
+      {/* Barre d'outils (reste visible en vue Schéma avec outils d'édition verrouillés) */}
+      <Toolbar
+        tool={tool}
+        viewMode={viewMode}
+        isEmpty={model.nodes.length === 0}
+        onSelectTool={(t) => {
+          setTool(t);
+          if (t !== 'bond') setPendingBondFromId(null);
+        }}
+        onDragStartElement={handleDragStartElement}
+        onQuickAddElement={handleQuickAddElement}
+        onPaletteOpenChange={setMobilePaletteOpen}
+        canUndo={history.past.length > 0}
+        onUndo={handleUndo}
+      />
 
       {/* Haut droite : Sélecteur Bond graph / Schéma */}
       <div className="fixed top-3 right-3 md:right-4 z-30">
@@ -671,8 +867,10 @@ export default function App() {
             aria-pressed={viewMode === 'schematic'}
             onClick={() => {
               setViewMode('schematic');
+              setSelectedNodeId(null);
               setSelectedBondId(null);
               setPendingBondFromId(null);
+              setMobilePaletteOpen(false);
             }}
             className={`h-9 px-2 sm:px-3 rounded-lg text-[12.5px] sm:text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               viewMode === 'schematic'
@@ -694,12 +892,49 @@ export default function App() {
         </div>
       )}
 
-      {/* Bouton Ajuster à la vue (mobile, mode Bond graph) */}
-      {viewMode === 'bondgraph' && model.nodes.length > 0 && !selectedNode && !selectedBond && (
-        <div className="md:hidden fixed bottom-[76px] right-3 z-20">
+      {/* Légende des éléments mécaniques et électriques (vue Schéma) */}
+      {viewMode === 'schematic' && model.nodes.length > 0 && (
+        <SchematicLegend model={model} onExpandedChange={setLegendExpanded} />
+      )}
+
+      {/* Contrôles de vue mobile : Ajuster à la vue + Zoom en vue Schéma */}
+      {model.nodes.length > 0 && !selectedNode && !selectedBond && !mobilePaletteOpen && (
+        <div className="md:hidden fixed bottom-[76px] right-3 z-20 flex items-center gap-1.5">
+          {viewMode === 'schematic' && (
+            <div className="floating-surface-sm h-9 px-1 rounded-xl flex items-center gap-0.5">
+              <button
+                type="button"
+                aria-label="Zoom arrière"
+                onClick={() =>
+                  setActiveView((v) => ({
+                    ...v,
+                    scale: Math.max(0.35, Number((v.scale - 0.15).toFixed(2))),
+                  }))
+                }
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] active:bg-[#F4F3EF] cursor-pointer"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom avant"
+                onClick={() =>
+                  setActiveView((v) => ({
+                    ...v,
+                    scale: Math.min(2.8, Number((v.scale + 0.15).toFixed(2))),
+                  }))
+                }
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] active:bg-[#F4F3EF] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           <button
             type="button"
-            onClick={() => fitViewToModel(model)}
+            onClick={() =>
+              viewMode === 'schematic' ? fitSchematicToView(model) : fitViewToModel(model)
+            }
             className="floating-surface-sm h-9 px-3 rounded-xl flex items-center gap-1.5 text-[12.5px] font-medium text-[#1A1A1E] active:bg-[#F4F3EF] cursor-pointer whitespace-nowrap"
           >
             <FitToScreenIcon />
@@ -708,71 +943,77 @@ export default function App() {
         </div>
       )}
 
-      {/* Bas gauche (bureau, mode Bond graph) : Zoom, Ajuster à la vue et Annuler / Rétablir */}
-      {viewMode === 'bondgraph' && (
-        <div className="hidden md:flex fixed bottom-3 left-4 z-30 items-center gap-2">
-          <div className="floating-surface-sm rounded-xl h-9 px-1 flex items-center gap-0.5">
-            <button
-              type="button"
-              aria-label="Zoom arrière"
-              onClick={() =>
-                setView((v) => ({ ...v, scale: Math.max(0.35, Number((v.scale - 0.15).toFixed(2))) }))
-              }
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Réinitialiser à 100 %"
-              onClick={() => setView({ x: 0, y: 0, scale: 1 })}
-              className="min-w-[44px] h-7 rounded-lg text-[11.5px] font-mono tabular-nums text-[#5B5B64] hover:text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
-            >
-              {zoomPercent}%
-            </button>
-            <button
-              type="button"
-              aria-label="Zoom avant"
-              onClick={() =>
-                setView((v) => ({ ...v, scale: Math.min(2.8, Number((v.scale + 0.15).toFixed(2))) }))
-              }
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-            <div className="w-px h-4 bg-[#18181B]/10 mx-0.5" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={() => fitViewToModel(model)}
-              className="h-7 px-2 rounded-lg flex items-center gap-1.5 text-[12px] font-medium text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <FitToScreenIcon />
-              <span>Ajuster à la vue</span>
-            </button>
-          </div>
-
-          <div className="floating-surface-sm rounded-xl h-9 px-1 flex items-center gap-0.5">
-            <button
-              type="button"
-              aria-label="Annuler (Ctrl+Z)"
-              disabled={history.past.length === 0}
-              onClick={handleUndo}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] hover:bg-[#F4F3EF] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Rétablir (Ctrl+Maj+Z)"
-              disabled={history.future.length === 0}
-              onClick={handleRedo}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] hover:bg-[#F4F3EF] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
+      {/* Bas gauche (bureau) : Zoom, Ajuster à la vue et Annuler / Rétablir (verrouillés en vue Schéma) */}
+      <div className="hidden md:flex fixed bottom-3 left-4 z-30 items-center gap-2">
+        <div className="floating-surface-sm rounded-xl h-9 px-1 flex items-center gap-0.5">
+          <button
+            type="button"
+            aria-label="Zoom arrière"
+            onClick={() =>
+              setActiveView((v) => ({
+                ...v,
+                scale: Math.max(0.35, Number((v.scale - 0.15).toFixed(2))),
+              }))
+            }
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Réinitialiser à 100 %"
+            onClick={() => setActiveView({ x: 0, y: 0, scale: 1 })}
+            className="min-w-[44px] h-7 rounded-lg text-[11.5px] font-mono tabular-nums text-[#5B5B64] hover:text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
+          >
+            {zoomPercent}%
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom avant"
+            onClick={() =>
+              setActiveView((v) => ({
+                ...v,
+                scale: Math.min(2.8, Number((v.scale + 0.15).toFixed(2))),
+              }))
+            }
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <div className="w-px h-4 bg-[#18181B]/10 mx-0.5" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() =>
+              viewMode === 'schematic' ? fitSchematicToView(model) : fitViewToModel(model)
+            }
+            className="h-7 px-2 rounded-lg flex items-center gap-1.5 text-[12px] font-medium text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FitToScreenIcon />
+            <span>Ajuster à la vue</span>
+          </button>
         </div>
-      )}
+
+        <div className="floating-surface-sm rounded-xl h-9 px-1 flex items-center gap-0.5">
+          <button
+            type="button"
+            aria-label="Annuler (Ctrl+Z)"
+            disabled={viewMode === 'schematic' || history.past.length === 0}
+            onClick={handleUndo}
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] hover:bg-[#F4F3EF] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Rétablir (Ctrl+Maj+Z)"
+            disabled={viewMode === 'schematic' || history.future.length === 0}
+            onClick={handleRedo}
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#1A1A1E] hover:bg-[#F4F3EF] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
 
       {/* Menu principal */}
       <MenuPopover
@@ -791,9 +1032,9 @@ export default function App() {
       {/* Inspecteur contextuel */}
       {(selectedNode || (viewMode === 'bondgraph' && selectedBond)) && (
         <Inspector
+          model={model}
           selectedNode={selectedNode}
           selectedBond={viewMode === 'bondgraph' ? selectedBond : null}
-          nodes={model.nodes}
           causality={causality}
           viewMode={viewMode}
           onUpdateNode={handleUpdateNode}
@@ -803,6 +1044,7 @@ export default function App() {
             setTool('bond');
             setSelectedNodeId(null);
           }}
+          onToggleNodeCausal={handleToggleNodeCausal}
           onFlipBondDirection={handleFlipBondDirection}
           onToggleBondCausal={handleToggleBondCausal}
           onDeleteBond={handleDeleteBond}

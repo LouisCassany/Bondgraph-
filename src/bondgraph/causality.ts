@@ -51,6 +51,106 @@ export function buildAdjacency(model: BGModel): Map<string, BGBond[]> {
   return adj;
 }
 
+const SOURCE_TYPES = new Set<BGNode['type']>(['Se', 'Sf']);
+const PASSIVE_TYPES = new Set<BGNode['type']>(['C', 'I', 'R']);
+const TWO_PORT_TYPES = new Set<BGNode['type']>(['TF', 'GY']);
+
+function computeSourceDistances(model: BGModel): Map<string, number> {
+  const dist = new Map<string, number>();
+  const queue: string[] = [];
+  for (const n of model.nodes) {
+    if (SOURCE_TYPES.has(n.type)) {
+      dist.set(n.id, 0);
+      queue.push(n.id);
+    }
+  }
+  const adj = buildAdjacency(model);
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const curDist = dist.get(cur) ?? 0;
+    for (const b of adj.get(cur) ?? []) {
+      const next = otherNodeId(b, cur);
+      if (!dist.has(next)) {
+        dist.set(next, curDist + 1);
+        queue.push(next);
+      }
+    }
+  }
+  return dist;
+}
+
+/**
+ * Chooses a default bond orientation (from -> to) so arrowheads always point toward elements:
+ * - Passive elements (C, I, R): arrowhead always points TOWARD the passive element.
+ * - Sources (Se, Sf): power flows from source into junctions/elements.
+ * - 2-ports (TF, GY): continue power-through direction (in -> TF/GY -> out).
+ * - Junction-to-junction: flows from source side toward downstream side.
+ */
+export function resolveDefaultBondDirection(
+  model: BGModel,
+  firstId: string,
+  secondId: string
+): { from: string; to: string } {
+  const first = model.nodes.find((n) => n.id === firstId);
+  const second = model.nodes.find((n) => n.id === secondId);
+  if (!first || !second) return { from: firstId, to: secondId };
+
+  const firstIsSource = SOURCE_TYPES.has(first.type);
+  const secondIsSource = SOURCE_TYPES.has(second.type);
+  if (firstIsSource && !secondIsSource) return { from: first.id, to: second.id };
+  if (secondIsSource && !firstIsSource) return { from: second.id, to: first.id };
+
+  const firstIsPassive = PASSIVE_TYPES.has(first.type);
+  const secondIsPassive = PASSIVE_TYPES.has(second.type);
+  if (firstIsPassive && !secondIsPassive) return { from: second.id, to: first.id };
+  if (secondIsPassive && !firstIsPassive) return { from: first.id, to: second.id };
+
+  const firstIsTwoPort = TWO_PORT_TYPES.has(first.type);
+  const secondIsTwoPort = TWO_PORT_TYPES.has(second.type);
+  if (firstIsTwoPort !== secondIsTwoPort) {
+    const twoPort = firstIsTwoPort ? first : second;
+    const other = firstIsTwoPort ? second : first;
+    let incoming = 0;
+    let outgoing = 0;
+    for (const b of model.bonds) {
+      if (b.to === twoPort.id) incoming += 1;
+      if (b.from === twoPort.id) outgoing += 1;
+    }
+    if (incoming > outgoing) return { from: twoPort.id, to: other.id };
+    if (outgoing > incoming) return { from: other.id, to: twoPort.id };
+  }
+
+  const dist = computeSourceDistances(model);
+  const dFirst = dist.get(first.id);
+  const dSecond = dist.get(second.id);
+  if (dFirst !== undefined && dSecond === undefined) {
+    return { from: first.id, to: second.id };
+  }
+  if (dSecond !== undefined && dFirst === undefined) {
+    return { from: second.id, to: first.id };
+  }
+  if (dFirst !== undefined && dSecond !== undefined && dFirst !== dSecond) {
+    return dFirst < dSecond
+      ? { from: first.id, to: second.id }
+      : { from: second.id, to: first.id };
+  }
+
+  if (firstIsTwoPort !== secondIsTwoPort) {
+    const dx = second.x - first.x;
+    if (Math.abs(dx) > 24) {
+      return dx > 0 ? { from: first.id, to: second.id } : { from: second.id, to: first.id };
+    }
+    const dy = second.y - first.y;
+    if (Math.abs(dy) > 24) {
+      return dy > 0 ? { from: first.id, to: second.id } : { from: second.id, to: first.id };
+    }
+  }
+
+  return { from: first.id, to: second.id };
+}
+
+
 /**
  * Authentic Karnopp-Margolis-Rosenberg Sequential Causality Assignment Procedure (SCAP).
  *
@@ -381,3 +481,137 @@ export function assignCausality(model: BGModel): CausalityResult {
     complete,
   };
 }
+
+function collectCoherentCausalTargets(
+  model: BGModel,
+  anchorBondId: string,
+  targetEnd: CausalEnd
+): Map<string, CausalEnd> {
+  const nodeMap = new Map<string, BGNode>(model.nodes.map((n) => [n.id, n]));
+  const adj = buildAdjacency(model);
+  const targets = new Map<string, CausalEnd>([[anchorBondId, targetEnd]]);
+  const queue: string[] = [anchorBondId];
+
+  while (queue.length > 0) {
+    const bId = queue.shift()!;
+    const bond = model.bonds.find((b) => b.id === bId);
+    const end = targets.get(bId);
+    if (!bond || !end) continue;
+
+    for (const nodeId of [bond.from, bond.to]) {
+      const node = nodeMap.get(nodeId);
+      if (!node || (node.type !== 'TF' && node.type !== 'GY')) continue;
+      const inc = adj.get(nodeId) ?? [];
+      if (inc.length !== 2) continue;
+      const partner = inc.find((other) => other.id !== bId);
+      if (!partner) continue;
+
+      const relPos = strokeRelativeToNode(bond, nodeId, end);
+      const partnerPos: 'at' | 'away' =
+        node.type === 'GY' ? relPos : relPos === 'at' ? 'away' : 'at';
+      const partnerEnd = endRelativeToNode(partner, nodeId, partnerPos);
+      if (!targets.has(partner.id)) {
+        targets.set(partner.id, partnerEnd);
+        queue.push(partner.id);
+      }
+    }
+  }
+
+  return targets;
+}
+
+function isIntegralPreserved(
+  model: BGModel,
+  before: CausalityResult,
+  after: CausalityResult
+): boolean {
+  if (after.status === 'conflict') return false;
+  for (const n of model.nodes) {
+    if (n.type !== 'C' && n.type !== 'I') continue;
+    if (before.storage[n.id] === 'integral' && after.storage[n.id] !== 'integral') {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Toggles causality on a bond adjacent to R, TF, or GY coherently (including before & after TF/GY)
+ * while guaranteeing that all C and I elements stay in integral causality and no conflict occurs.
+ * Returns updated bonds array if a valid alternative exists, or null otherwise.
+ */
+export function toggleCausalityForBond(model: BGModel, bondId: string): BGBond[] | null {
+  const bond = model.bonds.find((b) => b.id === bondId);
+  if (!bond) return null;
+
+  const fromNode = model.nodes.find((n) => n.id === bond.from);
+  const toNode = model.nodes.find((n) => n.id === bond.to);
+  const eligible =
+    fromNode?.type === 'R' ||
+    toNode?.type === 'R' ||
+    fromNode?.type === 'TF' ||
+    toNode?.type === 'TF' ||
+    fromNode?.type === 'GY' ||
+    toNode?.type === 'GY';
+  if (!eligible) return null;
+
+  const cur = assignCausality(model);
+  if (cur.status === 'conflict') return null;
+
+  const curEnd = cur.assigned[bondId];
+  if (!curEnd) return null;
+  const nextEnd: CausalEnd = curEnd === 'from' ? 'to' : 'from';
+  const targets = collectCoherentCausalTargets(model, bondId, nextEnd);
+
+  // Attempt 1: apply coherent targets while keeping non-conflicting manual choices
+  const attemptKeep = model.bonds.map((b) =>
+    targets.has(b.id) ? { ...b, manualCausal: targets.get(b.id) } : { ...b }
+  );
+  const resKeep = assignCausality({ ...model, bonds: attemptKeep });
+  if (
+    resKeep.assigned[bondId] === nextEnd &&
+    isIntegralPreserved(model, cur, resKeep)
+  ) {
+    return attemptKeep;
+  }
+
+  // Attempt 2: clear stale manualCausal on other coupled bonds so R/TF/GY can adapt coherently
+  const attemptClean = model.bonds.map((b) =>
+    targets.has(b.id)
+      ? { ...b, manualCausal: targets.get(b.id) }
+      : { ...b, manualCausal: undefined }
+  );
+  const resClean = assignCausality({ ...model, bonds: attemptClean });
+  if (
+    resClean.assigned[bondId] === nextEnd &&
+    isIntegralPreserved(model, cur, resClean)
+  ) {
+    return attemptClean;
+  }
+
+  return null;
+}
+
+export function canToggleCausalityForBond(model: BGModel, bondId: string): boolean {
+  return toggleCausalityForBond(model, bondId) !== null;
+}
+
+/**
+ * Toggles causality directly on an R, TF, or GY element (updating both sides of TF/GY coherently).
+ */
+export function toggleCausalityForNode(model: BGModel, nodeId: string): BGBond[] | null {
+  const node = model.nodes.find((n) => n.id === nodeId);
+  if (!node || (node.type !== 'R' && node.type !== 'TF' && node.type !== 'GY')) {
+    return null;
+  }
+  const inc = model.bonds
+    .filter((b) => b.from === nodeId || b.to === nodeId)
+    .sort((a, b) => a.index - b.index);
+  if (inc.length === 0) return null;
+  return toggleCausalityForBond(model, inc[0].id);
+}
+
+export function canToggleCausalityForNode(model: BGModel, nodeId: string): boolean {
+  return toggleCausalityForNode(model, nodeId) !== null;
+}
+

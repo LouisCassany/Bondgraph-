@@ -1,5 +1,5 @@
 import { buildAdjacency, otherNodeId } from './causality';
-import { BGModel, BGNode, ElementDomain, SchematicDomain } from './types';
+import { BGModel, BGNode, ElementDomain, ElementType, SchematicDomain } from './types';
 
 export interface SchematicStage {
   junction: BGNode;
@@ -11,13 +11,32 @@ export interface SchematicStage {
   outgoingTwoPorts: { twoPort: BGNode; targetStageIndex: number }[];
 }
 
+export interface StageConnection {
+  fromStageIndex: number;
+  toStageIndex: number;
+  via?: BGNode;
+}
+
 export interface SchematicAnalysis {
   kind: 'empty' | 'single-1' | 'single-0' | 'coupled-two-port' | 'general';
   stages: SchematicStage[];
+  /** Direct or 2-port links between stages for multi-stage schematics */
+  stageConnections: StageConnection[];
   /** Primary 2-port transducer when kind === 'coupled-two-port' */
   transducer?: BGNode;
   /** Unattached / standalone elements */
   looseNodes: BGNode[];
+}
+
+export type LegendDomainGroup = 'electrical' | 'mechanical' | 'transducer';
+
+export interface SchematicLegendItem {
+  id: string;
+  elementType: ElementType;
+  group: LegendDomainGroup;
+  symbol: string;
+  natureLabel: string;
+  isLoose: boolean;
 }
 
 /**
@@ -62,6 +81,37 @@ export function resolveSchematicDomain(model: BGModel): SchematicDomain {
 }
 
 /**
+ * Picks a sensible default physical nature when adding a new 1-port element to a model.
+ */
+export function getDefaultNodeDomain(model: BGModel): ElementDomain {
+  return resolveSchematicDomain(model) === 'electrical' ? 'electrical' : 'mechanical';
+}
+
+/**
+ * Resolves the dominant domain for an individual schematic stage.
+ */
+export function resolveStageDomain(
+  stage: SchematicStage,
+  fallback: ElementDomain = 'mechanical'
+): ElementDomain {
+  const members = [
+    ...stage.sources,
+    ...stage.inertias,
+    ...stage.capacitors,
+    ...stage.resistors,
+  ];
+  if (members.length === 0) return fallback;
+  let elec = 0;
+  let mech = 0;
+  for (const n of members) {
+    if (resolveNodeDomain(n) === 'electrical') elec += 1;
+    else mech += 1;
+  }
+  if (elec === mech) return fallback;
+  return elec > mech ? 'electrical' : 'mechanical';
+}
+
+/**
  * Formats a clean parameter label for schematic display.
  * E.g. for C : 1/k in mechanical/mixed domain, spring stiffness is "k".
  * In electrical domain, C : 1/k stays "1/k" faithfully.
@@ -83,7 +133,7 @@ export function schematicSymbolLabel(node: BGNode, domain: SchematicDomain): str
  */
 export function analyzeForSchematic(model: BGModel): SchematicAnalysis {
   if (model.nodes.length === 0) {
-    return { kind: 'empty', stages: [], looseNodes: [] };
+    return { kind: 'empty', stages: [], stageConnections: [], looseNodes: [] };
   }
 
   const adj = buildAdjacency(model);
@@ -95,6 +145,7 @@ export function analyzeForSchematic(model: BGModel): SchematicAnalysis {
     return {
       kind: 'general',
       stages: [],
+      stageConnections: [],
       looseNodes: model.nodes,
     };
   }
@@ -138,6 +189,8 @@ export function analyzeForSchematic(model: BGModel): SchematicAnalysis {
     }
   }
 
+  const stageConnections: StageConnection[] = [];
+
   // Detect 2-port connections between stages
   let primaryTransducer: BGNode | undefined;
   for (const tp of twoPorts) {
@@ -149,12 +202,21 @@ export function analyzeForSchematic(model: BGModel): SchematicAnalysis {
     const s1 = stageByJunctionId.get(n1.id);
     const s2 = stageByJunctionId.get(n2.id);
     if (s1 !== undefined && s2 !== undefined && s1 !== s2) {
-      // Order stage with source first
       const first = stages[s2].sources.length > 0 && stages[s1].sources.length === 0 ? s2 : s1;
       const second = first === s1 ? s2 : s1;
       stages[first].outgoingTwoPorts.push({ twoPort: tp, targetStageIndex: second });
+      stageConnections.push({ fromStageIndex: first, toStageIndex: second, via: tp });
       usedNodeIds.add(tp.id);
       if (!primaryTransducer) primaryTransducer = tp;
+    }
+  }
+
+  // Detect direct junction-to-junction bonds
+  for (const b of model.bonds) {
+    const s1 = stageByJunctionId.get(b.from);
+    const s2 = stageByJunctionId.get(b.to);
+    if (s1 !== undefined && s2 !== undefined && s1 !== s2) {
+      stageConnections.push({ fromStageIndex: s1, toStageIndex: s2 });
     }
   }
 
@@ -165,12 +227,12 @@ export function analyzeForSchematic(model: BGModel): SchematicAnalysis {
     return {
       kind: stages[0].junction.type === '1' ? 'single-1' : 'single-0',
       stages,
+      stageConnections,
       looseNodes,
     };
   }
 
-  if (stages.length === 2 && primaryTransducer) {
-    // Reorder so stage[0] is the driven/source side
+  if (stages.length === 2 && primaryTransducer && stageConnections.length === 1) {
     const drivenIdx = stages[1].sources.length > 0 && stages[0].sources.length === 0 ? 1 : 0;
     const loadIdx = drivenIdx === 0 ? 1 : 0;
     const ordered: SchematicStage[] = [
@@ -186,6 +248,7 @@ export function analyzeForSchematic(model: BGModel): SchematicAnalysis {
     return {
       kind: 'coupled-two-port',
       stages: ordered,
+      stageConnections: [{ fromStageIndex: 0, toStageIndex: 1, via: primaryTransducer }],
       transducer: primaryTransducer,
       looseNodes,
     };
@@ -194,8 +257,79 @@ export function analyzeForSchematic(model: BGModel): SchematicAnalysis {
   return {
     kind: 'general',
     stages,
+    stageConnections,
     looseNodes,
   };
+}
+
+/**
+ * Extracts the exact list of mechanical, electrical, and coupling elements
+ * present in the current schematic so the user always sees a faithful legend.
+ */
+export function extractSchematicLegend(model: BGModel): SchematicLegendItem[] {
+  const analysis = analyzeForSchematic(model);
+  const schematicDomain = resolveSchematicDomain(model);
+  const looseSet = new Set(analysis.looseNodes.map((n) => n.id));
+  const items: SchematicLegendItem[] = [];
+
+  for (const node of model.nodes) {
+    if (node.type === '0' || node.type === '1') continue;
+
+    if (node.type === 'GY') {
+      items.push({
+        id: node.id,
+        elementType: 'GY',
+        group: 'transducer',
+        symbol: schematicSymbolLabel(node, schematicDomain),
+        natureLabel: schematicDomain === 'mixed' ? 'Moteur / Gyrateur' : 'Gyrateur',
+        isLoose: looseSet.has(node.id),
+      });
+      continue;
+    }
+
+    if (node.type === 'TF') {
+      items.push({
+        id: node.id,
+        elementType: 'TF',
+        group: 'transducer',
+        symbol: schematicSymbolLabel(node, schematicDomain),
+        natureLabel:
+          schematicDomain === 'electrical'
+            ? 'Transformateur'
+            : schematicDomain === 'mechanical'
+            ? 'Réducteur'
+            : 'Transformateur',
+        isLoose: looseSet.has(node.id),
+      });
+      continue;
+    }
+
+    const dom = resolveNodeDomain(node);
+    const symbol = schematicSymbolLabel(node, dom);
+    let natureLabel = '';
+    if (node.type === 'Se') {
+      natureLabel = dom === 'electrical' ? 'Source de tension' : 'Force / Couple';
+    } else if (node.type === 'Sf') {
+      natureLabel = dom === 'electrical' ? 'Source de courant' : 'Vitesse';
+    } else if (node.type === 'C') {
+      natureLabel = dom === 'electrical' ? 'Condensateur' : 'Ressort';
+    } else if (node.type === 'I') {
+      natureLabel = dom === 'electrical' ? 'Bobine' : 'Masse / Inertie';
+    } else if (node.type === 'R') {
+      natureLabel = dom === 'electrical' ? 'Résistance' : 'Amortisseur';
+    }
+
+    items.push({
+      id: node.id,
+      elementType: node.type,
+      group: dom,
+      symbol,
+      natureLabel,
+      isLoose: looseSet.has(node.id),
+    });
+  }
+
+  return items;
 }
 
 /**

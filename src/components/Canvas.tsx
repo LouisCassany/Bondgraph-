@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { resolveDefaultBondDirection } from '../bondgraph/causality';
 import { formatElementNotation } from '../bondgraph/schematic';
 import {
   BGBond,
@@ -102,17 +103,11 @@ function computeBondGeometry(from: BGNode, to: BGNode) {
   const hx = x2 - ux * arrowLen + nx * arrowOffset * harpoonSign;
   const hy = y2 - uy * arrowLen + ny * arrowOffset * harpoonSign;
 
-  const strokeHalf = 9.5;
-  const causalFromX = x1 + ux * 1.5;
-  const causalFromY = y1 + uy * 1.5;
-  const causalToX = x2 - ux * 1.5;
-  const causalToY = y2 - uy * 1.5;
-
-  const midX = (x1 + x2) / 2;
-  const midY = (y1 + y2) / 2;
-  const labelSide = -harpoonSign;
-  const labelX = midX + nx * 16 * labelSide;
-  const labelY = midY + ny * 16 * labelSide;
+  const strokeHalf = 9;
+  const causalFromX = x1;
+  const causalFromY = y1;
+  const causalToX = x2;
+  const causalToY = y2;
 
   return {
     x1,
@@ -130,8 +125,6 @@ function computeBondGeometry(from: BGNode, to: BGNode) {
     causalFromY,
     causalToX,
     causalToY,
-    labelX,
-    labelY,
   };
 }
 
@@ -568,14 +561,14 @@ export function Canvas({
       {/* État vide */}
       {model.nodes.length === 0 && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center px-6 pointer-events-none">
-          <div className="text-center max-w-xs pointer-events-auto">
-            <h2 className="font-serif text-[22px] text-[#1A1A1E] font-medium tracking-tight">
-              Construisez votre bond graph
-            </h2>
-            <p className="text-[13.5px] text-[#5B5B64] mt-1.5 leading-relaxed">
-              Glissez ou touchez les éléments dans la barre d’outils, puis reliez-les par des liaisons de puissance.
+          <div
+            className="text-center max-w-xs pointer-events-auto"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <p className="text-[14.5px] text-[#1A1A1E] font-medium leading-relaxed">
+              Commencer un bondgraph en ajoutant un élément ou une jonction.
             </p>
-            <div className="mt-5 flex items-center justify-center gap-2.5">
+            <div className="mt-4 flex items-center justify-center">
               <button
                 type="button"
                 onClick={onLoadDefaultPreset}
@@ -667,7 +660,7 @@ export function Canvas({
               : isHovered
               ? '#111827'
               : '#1A1A1E';
-            const causalColor = isConflict ? '#DC2626' : '#2563EB';
+            const causalColor = isConflict ? '#DC2626' : isSelected ? '#2563EB' : '#1A1A1E';
 
             return (
               <g
@@ -727,7 +720,7 @@ export function Canvas({
                     x2={g.causalFromX + g.nx * g.strokeHalf}
                     y2={g.causalFromY + g.ny * g.strokeHalf}
                     stroke={causalColor}
-                    strokeWidth={2.8}
+                    strokeWidth={isSelected || isHovered ? 2.8 : 2.5}
                     strokeLinecap="round"
                   />
                 )}
@@ -738,29 +731,10 @@ export function Canvas({
                     x2={g.causalToX + g.nx * g.strokeHalf}
                     y2={g.causalToY + g.ny * g.strokeHalf}
                     stroke={causalColor}
-                    strokeWidth={2.8}
+                    strokeWidth={isSelected || isHovered ? 2.8 : 2.5}
                     strokeLinecap="round"
                   />
                 )}
-
-                <text
-                  x={g.labelX}
-                  y={g.labelY}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill={isConflict ? '#DC2626' : isSelected ? '#1D4ED8' : '#5B5B64'}
-                  fontSize={11.5}
-                  fontWeight={600}
-                  fontFamily="IBM Plex Mono, monospace"
-                  style={{
-                    paintOrder: 'stroke',
-                    stroke: '#FBFBF9',
-                    strokeWidth: 4.5,
-                    strokeLinejoin: 'round',
-                  }}
-                >
-                  {bond.index}
-                </text>
               </g>
             );
           })}
@@ -770,22 +744,32 @@ export function Canvas({
             const from = nodeMap.get(dragState.fromId);
             if (!from) return null;
             const snapTarget = dragState.snapToId ? nodeMap.get(dragState.snapToId) : null;
-            const tx = snapTarget ? snapTarget.x : dragState.curX;
-            const ty = snapTarget ? snapTarget.y : dragState.curY;
-            const dx = tx - from.x;
-            const dy = ty - from.y;
+            const dir = snapTarget
+              ? resolveDefaultBondDirection(model, from.id, snapTarget.id)
+              : null;
+            const startNode = dir ? nodeMap.get(dir.from) ?? from : from;
+            const targetX = snapTarget
+              ? (dir?.to === snapTarget.id ? snapTarget.x : from.x)
+              : dragState.curX;
+            const targetY = snapTarget
+              ? (dir?.to === snapTarget.id ? snapTarget.y : from.y)
+              : dragState.curY;
+            const dx = targetX - startNode.x;
+            const dy = targetY - startNode.y;
             const len = Math.hypot(dx, dy) || 1;
             const ux = dx / len;
             const uy = dy / len;
             const nx = -uy;
             const ny = ux;
-            const endX = snapTarget ? tx - ux * 26 : tx;
-            const endY = snapTarget ? ty - uy * 26 : ty;
+            const startX = startNode.x + ux * 22;
+            const startY = startNode.y + uy * 22;
+            const endX = snapTarget ? targetX - ux * 26 : targetX;
+            const endY = snapTarget ? targetY - uy * 26 : targetY;
             return (
               <g pointerEvents="none">
                 <line
-                  x1={from.x + ux * 22}
-                  y1={from.y + uy * 22}
+                  x1={startX}
+                  y1={startY}
                   x2={endX}
                   y2={endY}
                   stroke="#2563EB"
