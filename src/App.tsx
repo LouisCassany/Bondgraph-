@@ -6,6 +6,8 @@ import {
   toggleCausalityForBond,
   toggleCausalityForNode,
 } from './bondgraph/causality';
+import { exportSideBySidePng } from './bondgraph/exportPng';
+import { extractModelFromPng, isPngFile } from './bondgraph/pngCodec';
 import { cloneModel, PRESETS } from './bondgraph/presets';
 import {
   analyzeForSchematic,
@@ -105,10 +107,13 @@ export default function App() {
   const [view, setView] = useState<ViewTransform>({ x: 0, y: 0, scale: 1 });
   const [schematicView, setSchematicView] = useState<ViewTransform>({ x: 0, y: 0, scale: 1 });
   const [legendExpanded, setLegendExpanded] = useState(true);
+  const [exportingPng, setExportingPng] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const bgSvgRef = useRef<SVGSVGElement | null>(null);
   const schSvgRef = useRef<SVGSVGElement | null>(null);
+  const exportBgSvgRef = useRef<SVGSVGElement | null>(null);
+  const exportSchSvgRef = useRef<SVGSVGElement | null>(null);
   const preDragModelRef = useRef<BGModel | null>(null);
 
   const model = history.present;
@@ -599,90 +604,88 @@ export default function App() {
     setView({ x: 0, y: 0, scale: 1 });
   }, [commitModel]);
 
-  const handleExportSvg = useCallback(() => {
-    const svgEl = viewMode === 'schematic' ? schSvgRef.current : bgSvgRef.current;
-    if (!svgEl || model.nodes.length === 0) {
+  const handleExportPng = useCallback(() => {
+    if (model.nodes.length === 0) {
       showToast('Rien à exporter');
       return;
     }
-    const clone = svgEl.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    clone.style.background = '#FBFBF9';
+    setExportingPng(true);
+  }, [model.nodes.length, showToast]);
 
-    if (viewMode === 'bondgraph') {
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      for (const n of model.nodes) {
-        minX = Math.min(minX, n.x - 80);
-        maxX = Math.max(maxX, n.x + 80);
-        minY = Math.min(minY, n.y - 55);
-        maxY = Math.max(maxY, n.y + 60);
-      }
-      clone.setAttribute('viewBox', `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
-      clone.setAttribute('width', String(Math.ceil(maxX - minX)));
-      clone.setAttribute('height', String(Math.ceil(maxY - minY)));
-      const g = clone.querySelector('g');
-      if (g) g.removeAttribute('transform');
-    } else {
-      const bounds = getSchematicWorldBounds(analyzeForSchematic(model), schematicDomain);
-      const pad = 40;
-      const vx = bounds.minX - pad;
-      const vy = bounds.minY - pad;
-      const vw = bounds.maxX - bounds.minX + pad * 2;
-      const vh = bounds.maxY - bounds.minY + pad * 2;
-      clone.setAttribute('viewBox', `${vx} ${vy} ${vw} ${vh}`);
-      clone.setAttribute('width', String(Math.ceil(vw)));
-      clone.setAttribute('height', String(Math.ceil(vh)));
-      const g = clone.querySelector('g');
-      if (g) g.removeAttribute('transform');
-    }
+  useEffect(() => {
+    if (!exportingPng) return;
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      requestAnimationFrame(async () => {
+        if (cancelled) return;
+        try {
+          const bgSvg = exportBgSvgRef.current;
+          const schSvg = exportSchSvgRef.current;
+          if (!bgSvg || !schSvg) {
+            showToast('Export PNG impossible');
+            return;
+          }
+          const blob = await exportSideBySidePng(bgSvg, schSvg, model);
+          if (cancelled) return;
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          const slug =
+            model.name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-|-$/g, '') || 'bondgraph';
+          a.download = `${slug}-bondgraph.png`;
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('PNG exporté');
+        } catch {
+          showToast('Erreur lors de l’export PNG');
+        } finally {
+          if (!cancelled) setExportingPng(false);
+        }
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [exportingPng, model, showToast]);
 
-    const serializer = new XMLSerializer();
-    const str = serializer.serializeToString(clone);
-    const blob = new Blob([str], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const suffix = viewMode === 'schematic' ? `schema-${schematicDomain}` : 'bondgraph';
-    a.download = `${model.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'modele'}-${suffix}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('SVG exporté');
-  }, [model, schematicDomain, showToast, viewMode]);
-
-  const handleExportJson = useCallback(() => {
-    const blob = new Blob([JSON.stringify(model, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${model.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'bond-graph'}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Modèle JSON enregistré');
-  }, [model, showToast]);
-
-  const handleImportJson = useCallback(
+  const handleImportPng = useCallback(
     async (file: File) => {
       try {
-        const text = await file.text();
-        const parsed = JSON.parse(text) as BGModel;
-        if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.bonds)) {
-          showToast('Fichier invalide');
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let parsed: BGModel | null = null;
+        if (isPngFile(bytes)) {
+          parsed = extractModelFromPng(bytes);
+          if (!parsed) {
+            showToast('Aucune donnée bond graph dans ce PNG');
+            return;
+          }
+        } else {
+          const raw = JSON.parse(new TextDecoder().decode(bytes)) as BGModel;
+          if (raw && Array.isArray(raw.nodes) && Array.isArray(raw.bonds)) {
+            parsed = raw;
+          }
+        }
+        if (!parsed) {
+          showToast('Fichier PNG invalide');
           return;
         }
         commitModel(() => parsed);
         setActivePresetId(null);
         setSelectedNodeId(null);
         setSelectedBondId(null);
+        setPendingBondFromId(null);
         fitViewToModel(parsed);
+        fitSchematicToView(parsed);
         showToast(`Ouvert : ${parsed.name || 'modèle'}`);
       } catch {
         showToast('Impossible de lire le fichier');
       }
     },
-    [commitModel, fitViewToModel, showToast]
+    [commitModel, fitSchematicToView, fitViewToModel, showToast]
   );
 
   const handleDragStartElement = (type: ElementType, e: React.DragEvent) => {
@@ -1023,11 +1026,54 @@ export default function App() {
         snapToGrid={snapToGrid}
         onLoadPreset={handleLoadPreset}
         onToggleSnap={() => setSnapToGrid((v) => !v)}
-        onExportSvg={handleExportSvg}
-        onExportJson={handleExportJson}
-        onImportJson={handleImportJson}
+        onExportPng={handleExportPng}
+        onImportPng={handleImportPng}
         onClear={handleClear}
       />
+
+      {/* Scène hors écran dédiée à l’export PNG transparent côte à côte */}
+      {exportingPng && (
+        <div
+          aria-hidden="true"
+          className="fixed -left-[99999px] top-0 opacity-0 pointer-events-none"
+        >
+          <div className="w-[1200px] h-[800px]">
+            <Canvas
+              model={model}
+              causality={causality}
+              tool="select"
+              view={{ x: 0, y: 0, scale: 1 }}
+              selectedNodeId={null}
+              selectedBondId={null}
+              snapToGrid={false}
+              showValues={showValues}
+              pendingBondFromId={null}
+              svgRef={exportBgSvgRef}
+              onChangeView={() => {}}
+              onSelectNode={() => {}}
+              onSelectBond={() => {}}
+              onMoveNode={() => {}}
+              onPlaceElement={() => {}}
+              onCreateBond={() => {}}
+              onSetPendingBondFrom={() => {}}
+              onLoadDefaultPreset={() => {}}
+            />
+          </div>
+          <div className="w-[1200px] h-[800px]">
+            <SchematicView
+              model={model}
+              domain={schematicDomain}
+              view={{ x: 0, y: 0, scale: 1 }}
+              selectedNodeId={null}
+              showValues={showValues}
+              snapToGrid={false}
+              svgRef={exportSchSvgRef}
+              onChangeView={() => {}}
+              onSelectNode={() => {}}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Inspecteur contextuel */}
       {(selectedNode || (viewMode === 'bondgraph' && selectedBond)) && (

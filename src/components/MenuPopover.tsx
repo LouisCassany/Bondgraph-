@@ -9,9 +9,8 @@ interface MenuPopoverProps {
   snapToGrid: boolean;
   onLoadPreset: (presetId: string) => void;
   onToggleSnap: () => void;
-  onExportSvg: () => void;
-  onExportJson: () => void;
-  onImportJson: (file: File) => void;
+  onExportPng: () => void;
+  onImportPng: (file: File) => void;
   onClear: () => void;
 }
 
@@ -22,9 +21,8 @@ export function MenuPopover({
   snapToGrid,
   onLoadPreset,
   onToggleSnap,
-  onExportSvg,
-  onExportJson,
-  onImportJson,
+  onExportPng,
+  onImportPng,
   onClear,
 }: MenuPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -116,25 +114,13 @@ export function MenuPopover({
         type="button"
         role="menuitem"
         onClick={() => {
-          onExportSvg();
+          onExportPng();
           onClose();
         }}
         className="w-full px-2.5 py-2 rounded-lg text-[13px] flex items-center gap-2 text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
       >
         <Download className="w-4 h-4 text-[#5B5B64]" />
-        Exporter en SVG
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => {
-          onExportJson();
-          onClose();
-        }}
-        className="w-full px-2.5 py-2 rounded-lg text-[13px] flex items-center gap-2 text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
-      >
-        <Download className="w-4 h-4 text-[#5B5B64]" />
-        Enregistrer (JSON)
+        Exporter en PNG
       </button>
       <button
         type="button"
@@ -143,17 +129,17 @@ export function MenuPopover({
         className="w-full px-2.5 py-2 rounded-lg text-[13px] flex items-center gap-2 text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
       >
         <Upload className="w-4 h-4 text-[#5B5B64]" />
-        Ouvrir (JSON)
+        Ouvrir (PNG)
       </button>
       <input
         ref={fileRef}
         type="file"
-        accept="application/json,.json"
+        accept="image/png,.png"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) {
-            onImportJson(f);
+            onImportPng(f);
             onClose();
           }
           e.target.value = '';
