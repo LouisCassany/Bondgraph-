@@ -29,6 +29,22 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'copy-offline-singlefile-build',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const builtHtml = path.resolve(__dirname, 'dist', 'index.html');
+          const targetDir = path.resolve(__dirname, 'build');
+          const targetFile = path.resolve(targetDir, 'bondgraph_V1.html');
+          if (fs.existsSync(builtHtml)) {
+            fs.mkdirSync(targetDir, {recursive: true});
+            fs.copyFileSync(builtHtml, targetFile);
+          }
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
