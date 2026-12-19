@@ -37,7 +37,7 @@ export default defineConfig(() => {
             return;
           }
           const builtHtml = path.resolve(__dirname, 'dist', 'index.html');
-          const targetDir = path.resolve(__dirname, 'build');
+          const targetDir = path.resolve(__dirname, 'offline');
           const targetFile = path.resolve(targetDir, 'bondgraph_V1.html');
           if (fs.existsSync(builtHtml)) {
             fs.mkdirSync(targetDir, {recursive: true});
