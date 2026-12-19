@@ -688,6 +688,47 @@ export default function App() {
     [commitModel, fitSchematicToView, fitViewToModel, showToast]
   );
 
+  const handleDownloadOffline = useCallback(async () => {
+    try {
+      let htmlText: string | null = null;
+      if (window.location.protocol !== 'file:') {
+        const resp = await fetch('./bondgraph_V1.html', { cache: 'no-store' });
+        if (resp.ok) {
+          const candidate = await resp.text();
+          if (
+            candidate.includes('data:font/woff2;base64,') &&
+            !/<script\b[^>]*\bsrc=/i.test(candidate)
+          ) {
+            htmlText = candidate;
+          }
+        }
+      }
+      if (!htmlText) {
+        const clone = document.documentElement.cloneNode(true) as HTMLElement;
+        const rootEl = clone.querySelector('#root');
+        if (rootEl) rootEl.innerHTML = '';
+        const hasExternalScript = clone.querySelectorAll('script[src]').length > 0;
+        if (!hasExternalScript) {
+          htmlText = `<!doctype html>\n${clone.outerHTML}`;
+        }
+      }
+      if (!htmlText) {
+        showToast('Version hors-ligne indisponible');
+        return;
+      }
+      const blob = new Blob([htmlText], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'bondgraph_V1.html';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Version hors-ligne téléchargée');
+    } catch {
+      showToast('Impossible de télécharger la version hors-ligne');
+    }
+  }, [showToast]);
+
   const handleDragStartElement = (type: ElementType, e: React.DragEvent) => {
     e.dataTransfer.setData('application/x-bondgraph-element', type);
     e.dataTransfer.effectAllowed = 'copy';
@@ -1028,6 +1069,7 @@ export default function App() {
         onToggleSnap={() => setSnapToGrid((v) => !v)}
         onExportPng={handleExportPng}
         onImportPng={handleImportPng}
+        onDownloadOffline={handleDownloadOffline}
         onClear={handleClear}
       />
 

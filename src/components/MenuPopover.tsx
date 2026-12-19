@@ -11,6 +11,7 @@ interface MenuPopoverProps {
   onToggleSnap: () => void;
   onExportPng: () => void;
   onImportPng: (file: File) => void;
+  onDownloadOffline: () => void;
   onClear: () => void;
 }
 
@@ -23,6 +24,7 @@ export function MenuPopover({
   onToggleSnap,
   onExportPng,
   onImportPng,
+  onDownloadOffline,
   onClear,
 }: MenuPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -130,6 +132,18 @@ export function MenuPopover({
       >
         <Upload className="w-4 h-4 text-[#5B5B64]" />
         Ouvrir (PNG)
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          onDownloadOffline();
+          onClose();
+        }}
+        className="w-full px-2.5 py-2 rounded-lg text-[13px] flex items-center gap-2 text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer"
+      >
+        <Download className="w-4 h-4 text-[#5B5B64]" />
+        Télécharger version hors-ligne
       </button>
       <input
         ref={fileRef}

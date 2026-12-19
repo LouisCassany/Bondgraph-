@@ -16802,7 +16802,7 @@ function Inspector({ model, selectedNode, selectedBond, causality, viewMode, onU
 	});
 }
 // src/components/MenuPopover.tsx
-function MenuPopover({ open, onClose, activePresetId, snapToGrid, onLoadPreset, onToggleSnap, onExportPng, onImportPng, onClear }) {
+function MenuPopover({ open, onClose, activePresetId, snapToGrid, onLoadPreset, onToggleSnap, onExportPng, onImportPng, onDownloadOffline, onClear }) {
 	const ref = import_react.useRef(null);
 	const fileRef = import_react.useRef(null);
 	import_react.useEffect(() => {
@@ -16896,6 +16896,16 @@ function MenuPopover({ open, onClose, activePresetId, snapToGrid, onLoadPreset, 
 				onClick: () => fileRef.current?.click(),
 				className: "w-full px-2.5 py-2 rounded-lg text-[13px] flex items-center gap-2 text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer",
 				children: [/* @__PURE__ */ import_jsx_runtime.jsx(Upload, { className: "w-4 h-4 text-[#5B5B64]" }), "Ouvrir (PNG)"]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+				type: "button",
+				role: "menuitem",
+				onClick: () => {
+					onDownloadOffline();
+					onClose();
+				},
+				className: "w-full px-2.5 py-2 rounded-lg text-[13px] flex items-center gap-2 text-[#1A1A1E] hover:bg-[#F4F3EF] transition-colors cursor-pointer",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx(Download, { className: "w-4 h-4 text-[#5B5B64]" }), "Télécharger version hors-ligne"]
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsx("input", {
 				ref: fileRef,
@@ -18109,6 +18119,38 @@ function App() {
 		fitViewToModel,
 		showToast
 	]);
+	const handleDownloadOffline = import_react.useCallback(async () => {
+		try {
+			let htmlText = null;
+			if (window.location.protocol !== "file:") {
+				const resp = await fetch("./bondgraph_V1.html", { cache: "no-store" });
+				if (resp.ok) {
+					const candidate = await resp.text();
+					if (candidate.includes("data:font/woff2;base64,") && !/<script\b[^>]*\bsrc=/i.test(candidate)) htmlText = candidate;
+				}
+			}
+			if (!htmlText) {
+				const clone = document.documentElement.cloneNode(true);
+				const rootEl = clone.querySelector("#root");
+				if (rootEl) rootEl.innerHTML = "";
+				if (!(clone.querySelectorAll("script[src]").length > 0)) htmlText = `<!doctype html>\n${clone.outerHTML}`;
+			}
+			if (!htmlText) {
+				showToast("Version hors-ligne indisponible");
+				return;
+			}
+			const blob = new Blob([htmlText], { type: "text/html;charset=utf-8" });
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement("a");
+			a.href = url;
+			a.download = "bondgraph_V1.html";
+			a.click();
+			URL.revokeObjectURL(url);
+			showToast("Version hors-ligne téléchargée");
+		} catch {
+			showToast("Impossible de télécharger la version hors-ligne");
+		}
+	}, [showToast]);
 	const handleDragStartElement = (type, e) => {
 		e.dataTransfer.setData("application/x-bondgraph-element", type);
 		e.dataTransfer.effectAllowed = "copy";
@@ -18400,6 +18442,7 @@ function App() {
 				onToggleSnap: () => setSnapToGrid((v) => !v),
 				onExportPng: handleExportPng,
 				onImportPng: handleImportPng,
+				onDownloadOffline: handleDownloadOffline,
 				onClear: handleClear
 			}),
 			exportingPng && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
