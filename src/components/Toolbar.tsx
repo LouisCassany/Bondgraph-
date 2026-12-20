@@ -187,7 +187,7 @@ export function Toolbar({
           className="floating-surface rounded-2xl p-1 flex items-center justify-between gap-1 pointer-events-auto w-full max-w-[360px]"
         >
           <MobileToolButton
-            active={!isSchematic && tool === 'select'}
+            active={!isSchematic && !mobilePaletteOpen && tool === 'select'}
             disabled={isSchematic}
             locked={isSchematic}
             label="Sélect."
@@ -199,12 +199,12 @@ export function Toolbar({
             <MousePointer2 className="w-[18px] h-[18px]" strokeWidth={1.85} />
           </MobileToolButton>
           <MobileToolButton
-            active={!isSchematic && tool === 'bond'}
+            active={!isSchematic && !mobilePaletteOpen && tool === 'bond'}
             disabled={isSchematic}
             locked={isSchematic}
             label="Liaison"
             onClick={() => {
-              onSelectTool(tool === 'bond' ? 'select' : 'bond');
+              onSelectTool(mobilePaletteOpen ? 'bond' : tool === 'bond' ? 'select' : 'bond');
               setMobilePaletteOpen(false);
             }}
           >
@@ -221,11 +221,11 @@ export function Toolbar({
             <Plus className="w-[19px] h-[19px]" strokeWidth={2} />
           </MobileToolButton>
           <MobileToolButton
-            active={isSchematic || tool === 'pan'}
+            active={isSchematic || (!mobilePaletteOpen && tool === 'pan')}
             label="Main"
             onClick={() => {
               if (!isSchematic) {
-                onSelectTool(tool === 'pan' ? 'select' : 'pan');
+                onSelectTool(mobilePaletteOpen ? 'pan' : tool === 'pan' ? 'select' : 'pan');
                 setMobilePaletteOpen(false);
               }
             }}

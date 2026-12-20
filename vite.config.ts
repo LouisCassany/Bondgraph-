@@ -40,9 +40,6 @@ export default defineConfig(() => {
           if (!fs.existsSync(builtHtml)) {
             return;
           }
-          const offlineDir = path.resolve(__dirname, 'offline');
-          fs.mkdirSync(offlineDir, {recursive: true});
-          fs.copyFileSync(builtHtml, path.resolve(offlineDir, 'bondgraph_V1.html'));
           fs.copyFileSync(builtHtml, path.resolve(__dirname, 'dist', 'bondgraph_V1.html'));
         },
       },
@@ -53,11 +50,17 @@ export default defineConfig(() => {
           server.middlewares.use((req, res, next) => {
             const urlPath = req.url?.split('?')[0];
             if (urlPath === '/bondgraph_V1.html') {
-              const offlineFile = path.resolve(__dirname, 'offline', 'bondgraph_V1.html');
-              if (fs.existsSync(offlineFile)) {
+              const distSingle = path.resolve(__dirname, 'dist', 'bondgraph_V1.html');
+              const distIndex = path.resolve(__dirname, 'dist', 'index.html');
+              const targetFile = fs.existsSync(distSingle)
+                ? distSingle
+                : fs.existsSync(distIndex)
+                ? distIndex
+                : null;
+              if (targetFile) {
                 res.statusCode = 200;
                 res.setHeader('Content-Type', 'text/html; charset=utf-8');
-                res.end(fs.readFileSync(offlineFile));
+                res.end(fs.readFileSync(targetFile));
                 return;
               }
             }

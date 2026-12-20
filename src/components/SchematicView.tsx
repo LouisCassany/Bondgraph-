@@ -96,6 +96,20 @@ export function getSchematicWorldBounds(
       maxX = halfW;
       minY = -110;
       maxY = 110;
+    } else if (getMechanicalOneZeroPair(analysis, domain)) {
+      const { oneStage, zeroStage } = getMechanicalOneZeroPair(analysis, domain)!;
+      const branches = oneStage.capacitors.length + oneStage.resistors.length;
+      const blockH = Math.max(78, branches * 64);
+      const inertiaSpan = Math.max(1, oneStage.inertias.length) * 88 + Math.max(0, oneStage.inertias.length - 1) * 8;
+      const seriesCount = zeroStage.resistors.length + zeroStage.capacitors.length + zeroStage.inertias.length;
+      const seriesSpan = Math.max(seriesCount * 112, 112);
+      const sourceTail = zeroStage.sources.length > 0 ? 84 : 24;
+      const totalW = 178 + inertiaSpan + 42 + seriesSpan + sourceTail;
+      const topExtra = oneStage.sources.length > 0 ? 44 + (oneStage.sources.length - 1) * 42 + 24 : 28;
+      minX = -totalW / 2 - 28;
+      maxX = totalW / 2 + 28;
+      minY = -blockH / 2 - topExtra;
+      maxY = blockH / 2 + 34;
     } else {
       const gap = 410;
       const halfSpan = ((analysis.stages.length - 1) * gap) / 2 + 230;
@@ -114,6 +128,32 @@ export function getSchematicWorldBounds(
   }
 
   return { minX, maxX, minY, maxY };
+}
+
+/**
+ * Detects a direct bond between one mechanical 1-junction and one mechanical 0-junction
+ * (no TF/GY transducer between them) so it renders as a single physically unified mechanism.
+ */
+function getMechanicalOneZeroPair(
+  analysis: SchematicAnalysis,
+  domain: SchematicDomain
+): { oneStage: SchematicStage; zeroStage: SchematicStage } | null {
+  if (analysis.stages.length !== 2 || analysis.stageConnections.length !== 1) return null;
+  const conn = analysis.stageConnections[0];
+  if (conn.via) return null;
+
+  const a = analysis.stages[conn.fromStageIndex];
+  const b = analysis.stages[conn.toStageIndex];
+  if (!a || !b || a.junction.type === b.junction.type) return null;
+
+  const fallback: ElementDomain = domain === 'electrical' ? 'electrical' : 'mechanical';
+  if (resolveStageDomain(a, fallback) !== 'mechanical' || resolveStageDomain(b, fallback) !== 'mechanical') {
+    return null;
+  }
+
+  return a.junction.type === '1'
+    ? { oneStage: a, zeroStage: b }
+    : { oneStage: b, zeroStage: a };
 }
 
 /**
@@ -426,17 +466,37 @@ function ElecSource({
 }
 
 /**
- * Mechanical fixed hatched wall (bâti).
+ * Mechanical fixed hatched wall (bâti). Supports left- or right-hand grounding.
  */
-function MechWall({ x, y, height }: { x: number; y: number; height: number }) {
+function MechWall({
+  x,
+  y,
+  height,
+  side = 'left',
+}: {
+  x: number;
+  y: number;
+  height: number;
+  side?: 'left' | 'right';
+}) {
   const half = height / 2;
   const hatches: number[] = [];
   for (let yy = -half + 6; yy <= half - 4; yy += 12) hatches.push(yy);
+  const dx = side === 'right' ? 12 : -12;
   return (
     <g transform={`translate(${x}, ${y})`}>
       <line x1={0} y1={-half} x2={0} y2={half} stroke={INK} strokeWidth={2.5} strokeLinecap="round" />
       {hatches.map((hy) => (
-        <line key={hy} x1={0} y1={hy} x2={-12} y2={hy + 10} stroke={INK} strokeWidth={1.5} strokeLinecap="round" />
+        <line
+          key={hy}
+          x1={0}
+          y1={hy}
+          x2={dx}
+          y2={side === 'right' ? hy - 10 : hy + 10}
+          stroke={INK}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+        />
       ))}
     </g>
   );
@@ -973,21 +1033,26 @@ function SingleMechanicalZeroJunction({
   stage,
   selectedNodeId,
   showValues,
+  showLeftWall = true,
+  showRightWall = false,
 }: {
   stage: SchematicStage;
   selectedNodeId: string | null;
   showValues: boolean;
+  showLeftWall?: boolean;
+  showRightWall?: boolean;
 }) {
   const elems: BGNode[] = [...stage.resistors, ...stage.capacitors, ...stage.inertias];
   const segW = 112;
   const totalW = Math.max(elems.length * segW, 140);
-  const startX = -totalW / 2 - 30;
+  const startX = -totalW / 2;
+  const endX = startX + (elems.length > 0 ? elems.length * segW : totalW);
 
   return (
     <g>
-      <MechWall x={startX} y={0} height={96} />
+      {showLeftWall && <MechWall x={startX} y={0} height={96} side="left" />}
       {elems.length === 0 && (
-        <line x1={startX} y1={0} x2={startX + totalW} y2={0} stroke={INK} strokeWidth={2} />
+        <line x1={startX} y1={0} x2={endX} y2={0} stroke={INK} strokeWidth={2} />
       )}
       {elems.map((n, i) => {
         const x1 = startX + i * segW;
@@ -1023,7 +1088,6 @@ function SingleMechanicalZeroJunction({
       {stage.sources.map((src, i) => {
         const sDom = resolveNodeDomain(src);
         const lbl = fmtLabel(src, sDom, showValues);
-        const endX = startX + (elems.length > 0 ? elems.length * segW : totalW);
         if (sDom === 'electrical') {
           return (
             <g key={src.id}>
@@ -1052,6 +1116,327 @@ function SingleMechanicalZeroJunction({
           />
         );
       })}
+      {showRightWall && stage.sources.length === 0 && (
+        <MechWall x={endX} y={0} height={96} side="right" />
+      )}
+    </g>
+  );
+}
+
+/**
+ * Renders a directly connected mechanical 1-junction + 0-junction pair as one continuous mechanism:
+ *   Left wall — [parallel 1-junction branches] — mass(es) — [series 0-junction chain] — right wall (or source).
+ */
+function MechanicalOneZeroSchematic({
+  oneStage,
+  zeroStage,
+  selectedNodeId,
+  showValues,
+}: {
+  oneStage: SchematicStage;
+  zeroStage: SchematicStage;
+  selectedNodeId: string | null;
+  showValues: boolean;
+}) {
+  const branches: { kind: 'C' | 'R'; node: BGNode }[] = [
+    ...oneStage.capacitors.map((n) => ({ kind: 'C' as const, node: n })),
+    ...oneStage.resistors.map((n) => ({ kind: 'R' as const, node: n })),
+  ];
+  const inertias = oneStage.inertias;
+  const seriesElems: BGNode[] = [
+    ...zeroStage.resistors,
+    ...zeroStage.capacitors,
+    ...zeroStage.inertias,
+  ];
+
+  const rowGap = 64;
+  const branchSpan = 178;
+  const blockW = 88;
+  const inertiaSpacing = 96;
+  const seriesGap = 42;
+  const segW = 112;
+
+  const inertiaSpan =
+    inertias.length > 0 ? blockW + (inertias.length - 1) * inertiaSpacing : 16;
+  const seriesSpan = Math.max(seriesElems.length * segW, 112);
+  const sourceTail = zeroStage.sources.length > 0 ? 78 : 0;
+  const totalW = branchSpan + inertiaSpan + seriesGap + seriesSpan + sourceTail;
+
+  const wallLeftX = -totalW / 2;
+  const massLeftEdgeX = wallLeftX + branchSpan;
+  const blockH = Math.max(78, branches.length * rowGap);
+  const wallH = Math.max(114, blockH + 28);
+  const groundY = blockH / 2 + 13;
+
+  const rightEdgeX = massLeftEdgeX + inertiaSpan;
+  const chainStartX = rightEdgeX + seriesGap;
+  const chainEndX = chainStartX + (seriesElems.length > 0 ? seriesElems.length * segW : seriesSpan);
+  const sourceAnchorX = inertias.length > 0 ? massLeftEdgeX + blockW / 2 : massLeftEdgeX + 8;
+
+  return (
+    <g>
+      <MechWall x={wallLeftX} y={0} height={wallH} side="left" />
+
+      {/* Unified floor reference line under rollers and between walls */}
+      <line
+        x1={wallLeftX - 16}
+        y1={groundY}
+        x2={chainEndX + (zeroStage.sources.length > 0 ? sourceTail + 16 : 16)}
+        y2={groundY}
+        stroke={INK}
+        strokeOpacity={0.22}
+        strokeWidth={1.2}
+        strokeDasharray="5 5"
+      />
+
+      {/* Parallel 1-junction branches (springs / dampers) from left wall to mass */}
+      {branches.length === 0 ? (
+        <line
+          x1={wallLeftX}
+          y1={0}
+          x2={massLeftEdgeX}
+          y2={0}
+          stroke={INK}
+          strokeWidth={1.8}
+          strokeDasharray="4 4"
+        />
+      ) : (
+        branches.map((br, i) => {
+          const y = (i - (branches.length - 1) / 2) * rowGap;
+          const nodeDom = resolveNodeDomain(br.node);
+          const lbl = fmtLabel(br.node, nodeDom, showValues);
+          const midX = (wallLeftX + massLeftEdgeX) / 2;
+          if (nodeDom === 'electrical') {
+            return (
+              <g key={br.node.id}>
+                <line x1={wallLeftX} y1={y} x2={massLeftEdgeX} y2={y} stroke={INK} strokeWidth={2} />
+                {br.kind === 'C' ? (
+                  <ElecCapacitor
+                    x={midX}
+                    y={y}
+                    orient="h"
+                    label={lbl.primary}
+                    value={lbl.value}
+                    selected={selectedNodeId === br.node.id}
+                  />
+                ) : (
+                  <ElecResistor
+                    x={midX}
+                    y={y}
+                    orient="h"
+                    label={lbl.primary}
+                    value={lbl.value}
+                    selected={selectedNodeId === br.node.id}
+                  />
+                )}
+              </g>
+            );
+          }
+          if (br.kind === 'C') {
+            return (
+              <MechSpring
+                key={br.node.id}
+                x1={wallLeftX}
+                x2={massLeftEdgeX}
+                y={y}
+                label={lbl.primary}
+                value={lbl.value}
+                selected={selectedNodeId === br.node.id}
+              />
+            );
+          }
+          return (
+            <MechDamper
+              key={br.node.id}
+              x1={wallLeftX}
+              x2={massLeftEdgeX}
+              y={y}
+              label={lbl.primary}
+              value={lbl.value}
+              selected={selectedNodeId === br.node.id}
+            />
+          );
+        })
+      )}
+
+      {/* Mass / inertia block(s) of the 1-junction */}
+      {inertias.length === 0 ? (
+        <rect
+          x={massLeftEdgeX}
+          y={-blockH / 2}
+          width={inertiaSpan}
+          height={blockH}
+          rx={3}
+          fill="#FFFFFF"
+          stroke={INK}
+          strokeWidth={2}
+        />
+      ) : (
+        inertias.map((mNode, idx) => {
+          const mx = massLeftEdgeX + blockW / 2 + idx * inertiaSpacing;
+          const mDom = resolveNodeDomain(mNode);
+          const lbl = fmtLabel(mNode, mDom, showValues);
+          return (
+            <g key={mNode.id}>
+              {idx > 0 && (
+                <line
+                  x1={mx - inertiaSpacing + blockW / 2}
+                  y1={0}
+                  x2={mx - blockW / 2}
+                  y2={0}
+                  stroke={INK}
+                  strokeWidth={2.2}
+                />
+              )}
+              {mDom === 'electrical' ? (
+                <g>
+                  <line x1={mx - blockW / 2} y1={0} x2={mx + blockW / 2} y2={0} stroke={INK} strokeWidth={2} />
+                  <ElecInductor
+                    x={mx}
+                    y={0}
+                    orient="h"
+                    label={lbl.primary}
+                    value={lbl.value}
+                    selected={selectedNodeId === mNode.id}
+                  />
+                </g>
+              ) : (
+                <MechMass
+                  x={mx}
+                  y={0}
+                  w={blockW}
+                  h={blockH}
+                  label={lbl.primary}
+                  value={lbl.value}
+                  selected={selectedNodeId === mNode.id}
+                />
+              )}
+            </g>
+          );
+        })
+      )}
+
+      {/* Forces/sources applied to the 1-junction stacked cleanly above mass so they never collide with the right rod */}
+      {oneStage.sources.length > 0 && (
+        <g>
+          <line
+            x1={sourceAnchorX}
+            y1={-blockH / 2}
+            x2={sourceAnchorX}
+            y2={-blockH / 2 - 26 - (oneStage.sources.length - 1) * 44}
+            stroke={INK}
+            strokeWidth={1.8}
+          />
+          {oneStage.sources.map((src, i) => {
+            const sy = -blockH / 2 - 26 - i * 44;
+            const sDom = resolveNodeDomain(src);
+            const lbl = fmtLabel(src, sDom, showValues);
+            if (sDom === 'electrical') {
+              return (
+                <g key={src.id}>
+                  <line x1={sourceAnchorX} y1={sy} x2={sourceAnchorX + 34} y2={sy} stroke={INK} strokeWidth={1.8} />
+                  <ElecSource
+                    x={sourceAnchorX + 34}
+                    y={sy}
+                    kind={src.type === 'Sf' ? 'Sf' : 'Se'}
+                    label={lbl.primary}
+                    value={lbl.value}
+                    labelSide="right"
+                    selected={selectedNodeId === src.id}
+                  />
+                </g>
+              );
+            }
+            return (
+              <MechArrow
+                key={src.id}
+                x={sourceAnchorX}
+                y={sy}
+                kind={src.type === 'Sf' ? 'Sf' : 'Se'}
+                label={lbl.primary}
+                value={lbl.value}
+                selected={selectedNodeId === src.id}
+              />
+            );
+          })}
+        </g>
+      )}
+
+      {/* Direct solid mechanical rod linking the 1-junction mass to the 0-junction series chain (NO wall in between) */}
+      <line x1={rightEdgeX} y1={0} x2={chainStartX} y2={0} stroke={INK} strokeWidth={2.2} />
+
+      {/* Series 0-junction elements (common force, summed velocities) */}
+      {seriesElems.length === 0 ? (
+        <line x1={chainStartX} y1={0} x2={chainEndX} y2={0} stroke={INK} strokeWidth={2} />
+      ) : (
+        seriesElems.map((n, i) => {
+          const x1 = chainStartX + i * segW;
+          const x2 = x1 + segW;
+          const midX = (x1 + x2) / 2;
+          const nodeDom = resolveNodeDomain(n);
+          const lbl = fmtLabel(n, nodeDom, showValues);
+          const sel = selectedNodeId === n.id;
+          if (nodeDom === 'electrical') {
+            return (
+              <g key={n.id}>
+                <line x1={x1} y1={0} x2={x2} y2={0} stroke={INK} strokeWidth={2} />
+                <RenderDomainElement node={n} x={midX} y={0} orient="h" showValues={showValues} selected={sel} />
+              </g>
+            );
+          }
+          if (n.type === 'C') {
+            return <MechSpring key={n.id} x1={x1} x2={x2} y={0} label={lbl.primary} value={lbl.value} selected={sel} />;
+          }
+          if (n.type === 'R') {
+            return <MechDamper key={n.id} x1={x1} x2={x2} y={0} label={lbl.primary} value={lbl.value} selected={sel} />;
+          }
+          return (
+            <g key={n.id}>
+              <line x1={x1} y1={0} x2={x1 + 26} y2={0} stroke={INK} strokeWidth={2} />
+              <MechMass x={midX} y={0} w={60} h={48} label={lbl.primary} value={lbl.value} selected={sel} />
+              <line x1={x2 - 26} y1={0} x2={x2} y2={0} stroke={INK} strokeWidth={2} />
+            </g>
+          );
+        })
+      )}
+
+      {/* Ground the far right end of the 0-junction series chain (unless driven by a source) */}
+      {zeroStage.sources.length === 0 ? (
+        <MechWall x={chainEndX} y={0} height={wallH} side="right" />
+      ) : (
+        zeroStage.sources.map((src, i) => {
+          const sy = (i - (zeroStage.sources.length - 1) / 2) * 44;
+          const sDom = resolveNodeDomain(src);
+          const lbl = fmtLabel(src, sDom, showValues);
+          if (sDom === 'electrical') {
+            return (
+              <g key={src.id}>
+                <line x1={chainEndX} y1={sy} x2={chainEndX + 44} y2={sy} stroke={INK} strokeWidth={2} />
+                <ElecSource
+                  x={chainEndX + 44}
+                  y={sy}
+                  kind={src.type === 'Sf' ? 'Sf' : 'Se'}
+                  label={lbl.primary}
+                  value={lbl.value}
+                  labelSide="right"
+                  selected={selectedNodeId === src.id}
+                />
+              </g>
+            );
+          }
+          return (
+            <MechArrow
+              key={src.id}
+              x={chainEndX}
+              y={sy}
+              kind={src.type === 'Sf' ? 'Sf' : 'Se'}
+              label={lbl.primary}
+              value={lbl.value}
+              selected={selectedNodeId === src.id}
+            />
+          );
+        })
+      )}
     </g>
   );
 }
@@ -1757,6 +2142,18 @@ function GeneralSchematic({
     );
   }
 
+  const mechOneZero = getMechanicalOneZeroPair(analysis, domain);
+  if (mechOneZero) {
+    return (
+      <MechanicalOneZeroSchematic
+        oneStage={mechOneZero.oneStage}
+        zeroStage={mechOneZero.zeroStage}
+        selectedNodeId={selectedNodeId}
+        showValues={showValues}
+      />
+    );
+  }
+
   const gap = 410;
   const startX = -((stages.length - 1) * gap) / 2;
   const stageCenter = (idx: number) => startX + idx * gap;
@@ -1769,6 +2166,10 @@ function GeneralSchematic({
         const x2 = stageCenter(conn.toStageIndex);
         const midX = (x1 + x2) / 2;
         const y = idx % 2 === 0 ? 0 : 34;
+        const isMechanicalDirect =
+          !conn.via &&
+          resolveStageDomain(stages[conn.fromStageIndex], domain === 'electrical' ? 'electrical' : 'mechanical') === 'mechanical' &&
+          resolveStageDomain(stages[conn.toStageIndex], domain === 'electrical' ? 'electrical' : 'mechanical') === 'mechanical';
         return (
           <g key={`${conn.fromStageIndex}-${conn.toStageIndex}-${idx}`}>
             <line
@@ -1777,8 +2178,8 @@ function GeneralSchematic({
               x2={x2}
               y2={y}
               stroke={INK}
-              strokeWidth={1.8}
-              strokeDasharray={conn.via ? undefined : '5 4'}
+              strokeWidth={isMechanicalDirect ? 2 : 1.8}
+              strokeDasharray={conn.via || isMechanicalDirect ? undefined : '5 4'}
             />
             {conn.via && (
               <g transform={`translate(${midX}, ${y})`}>
@@ -1796,13 +2197,29 @@ function GeneralSchematic({
         const fallback: ElementDomain =
           domain === 'electrical' ? 'electrical' : domain === 'mixed' && idx === 0 ? 'electrical' : 'mechanical';
         const stageDomain = resolveStageDomain(st, fallback);
+        const hasLeftConn = stageConnections.some(
+          (c) =>
+            (c.toStageIndex === idx && c.fromStageIndex < idx) ||
+            (c.fromStageIndex === idx && c.toStageIndex < idx)
+        );
+        const hasRightConn = stageConnections.some(
+          (c) =>
+            (c.fromStageIndex === idx && c.toStageIndex > idx) ||
+            (c.toStageIndex === idx && c.fromStageIndex > idx)
+        );
         return (
           <g key={st.junction.id} transform={`translate(${stageCenter(idx)}, 0) scale(0.76)`}>
             {stageDomain === 'mechanical' ? (
               st.junction.type === '1' ? (
                 <SingleMechanicalOneJunction stage={st} selectedNodeId={selectedNodeId} showValues={showValues} />
               ) : (
-                <SingleMechanicalZeroJunction stage={st} selectedNodeId={selectedNodeId} showValues={showValues} />
+                <SingleMechanicalZeroJunction
+                  stage={st}
+                  selectedNodeId={selectedNodeId}
+                  showValues={showValues}
+                  showLeftWall={!hasLeftConn}
+                  showRightWall={hasLeftConn && !hasRightConn && st.sources.length === 0}
+                />
               )
             ) : st.junction.type === '1' ? (
               <SingleElectricalSeriesLoop stage={st} selectedNodeId={selectedNodeId} showValues={showValues} />

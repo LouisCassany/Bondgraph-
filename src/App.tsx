@@ -435,6 +435,25 @@ export default function App() {
     [handlePlaceElement, model.nodes, view]
   );
 
+  const selectTool = useCallback((t: ToolMode) => {
+    setTool(t);
+    if (t !== 'bond') setPendingBondFromId(null);
+    if (t !== 'select') {
+      setSelectedNodeId(null);
+      setSelectedBondId(null);
+    }
+  }, []);
+
+  const handlePaletteOpenChange = useCallback((open: boolean) => {
+    setMobilePaletteOpen(open);
+    if (open) {
+      setSelectedNodeId(null);
+      setSelectedBondId(null);
+      setPendingBondFromId(null);
+      setTool('select');
+    }
+  }, []);
+
   // Keep the bond graph unobstructed inside the remaining visible space whenever add palette or Inspector is open
   const inspectorOpen = Boolean(selectedNodeId || (viewMode === 'bondgraph' && selectedBondId));
   useEffect(() => {
@@ -779,19 +798,19 @@ export default function App() {
         return;
       }
       if (viewMode !== 'bondgraph') return;
-      if (lower === 'v') setTool('select');
-      else if (lower === 'b') setTool('bond');
-      else if (lower === 'h') setTool('pan');
+      if (lower === 'v') selectTool('select');
+      else if (lower === 'b') selectTool('bond');
+      else if (lower === 'h') selectTool('pan');
       else if (['1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(e.key)) {
         const idx = Number(e.key) - 1;
         const el = ELEMENT_ORDER[idx];
-        if (el) setTool(el);
+        if (el) selectTool(el);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleDeleteBond, handleDeleteNode, handleRedo, handleUndo, selectedBondId, selectedNodeId, viewMode]);
+  }, [handleDeleteBond, handleDeleteNode, handleRedo, handleUndo, selectTool, selectedBondId, selectedNodeId, viewMode]);
 
   const selectedNode = useMemo(
     () => model.nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -873,13 +892,10 @@ export default function App() {
         tool={tool}
         viewMode={viewMode}
         isEmpty={model.nodes.length === 0}
-        onSelectTool={(t) => {
-          setTool(t);
-          if (t !== 'bond') setPendingBondFromId(null);
-        }}
+        onSelectTool={selectTool}
         onDragStartElement={handleDragStartElement}
         onQuickAddElement={handleQuickAddElement}
-        onPaletteOpenChange={setMobilePaletteOpen}
+        onPaletteOpenChange={handlePaletteOpenChange}
         canUndo={history.past.length > 0}
         onUndo={handleUndo}
       />

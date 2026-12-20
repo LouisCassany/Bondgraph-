@@ -401,6 +401,10 @@ export function Canvas({
       return;
     }
 
+    if (isElementTool) {
+      return;
+    }
+
     onSelectNode(node.id);
     onSelectBond(null);
     containerRef.current?.setPointerCapture(e.pointerId);
@@ -417,7 +421,7 @@ export function Canvas({
 
   const handleBondPointerDown = (bond: BGBond, e: React.PointerEvent) => {
     e.stopPropagation();
-    if (tool === 'pan' || tool === 'bond') return;
+    if (tool === 'pan' || tool === 'bond' || isElementTool) return;
     onSelectBond(bond.id);
     onSelectNode(null);
     onSetPendingBondFrom(null);
